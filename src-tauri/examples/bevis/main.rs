@@ -192,27 +192,11 @@ fn maal_opptak(a: &[String]) -> Res<()> {
         tjener.vurder(&hoved, flagg("--tema").map_or("", |s| s), &mut sp)?;
         sek = t.elapsed().as_secs_f64();
     }
-    if let Some(ut) = flagg("--avvik") {
-        let (feil, _, _) = maal::feilsteder(&hoved, &fasit);
-        let liste: Vec<_> = feil
-            .iter()
-            .map(|f| {
-                let q = sp
-                    .iter()
-                    .find(|q| q.steder.iter().any(|t| maal::treffer(t, f)));
-                let t = q.and_then(|q| q.steder.iter().find(|t| maal::treffer(t, f)));
-                let o = &hoved[f.fra.min(hoved.len() - 1)];
-                json!({
-                    "ms": o.start_ms, "ordfeil": f.ordfeil,
-                    "for": tvil::sett_sammen(&hoved[f.fra.saturating_sub(7)..f.fra]),
-                    "hoved": tvil::sett_sammen(&hoved[f.fra..f.til]), "fasit": f.fasit,
-                    "etter": tvil::sett_sammen(&hoved[f.til..(f.til + 5).min(hoved.len())]),
-                    "tvil": t.map(|t| json!({"tekst": t.tekst, "valg": t.alternativer,
-                        "signaler": t.signaler, "poeng": q.map(|q| q.poeng)})),
-                })
-            })
-            .collect();
-        std::fs::write(ut, serde_json::to_string_pretty(&liste)?)?;
+    if let Some(ut) = flagg("--saker") {
+        std::fs::write(
+            ut,
+            serde_json::to_string_pretty(&maal::saker(&hoved, &fasit, &sp))?,
+        )?;
     }
     let grense: f32 = flagg("--grense").map_or(Ok(0.4), |g| g.parse())?;
     let r = maal::maal(&hoved, &fasit, &sp, 15, grense);

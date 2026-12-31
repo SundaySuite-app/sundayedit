@@ -52,6 +52,126 @@ pub fn treffer(t: &Tvil, f: &Feilsted) -> bool {
     }
 }
 
+fn norm(s: &str) -> Vec<String> {
+    tokens(s.split_whitespace())
+        .into_iter()
+        .map(|t| t.s)
+        .collect()
+}
+
+/// Området som dekker både tvilen og feilene den treffer, og hva fasiten sier der.
+fn omraade(ord: &[Ord], t: &Tvil, her: &[&Feilsted]) -> (usize, usize, Vec<String>) {
+    let a = her
+        .iter()
+        .map(|f| f.fra)
+        .chain([t.fra])
+        .min()
+        .unwrap_or(t.fra);
+    let b = her
+        .iter()
+        .map(|f| f.til)
+        .chain([t.til])
+        .max()
+        .unwrap_or(t.til);
+    let mut maalet = Vec::new();
+    let mut i = a;
+    while i <= b {
+        if let Some(f) = her.iter().find(|f| f.fra == i) {
+            maalet.extend(norm(&f.fasit));
+            if f.til > f.fra {
+                i = f.til;
+                continue;
+            }
+        }
+        if i < b {
+            maalet.extend(norm(&ord[i].tekst));
+        }
+        i += 1;
+    }
+    (a, b, maalet)
+}
+
+fn med_forslag(ord: &[Ord], t: &Tvil, (a, b): (usize, usize), alt: &str) -> Vec<String> {
+    let mut ny: Vec<String> = Vec::new();
+    ord[a..t.fra].iter().for_each(|o| ny.extend(norm(&o.tekst)));
+    ny.extend(norm(alt));
+    ord[t.til..b].iter().for_each(|o| ny.extend(norm(&o.tekst)));
+    ny
+}
+
+/// Ett sted som må avgjøres: hva hver kilde sier der.
+#[derive(Debug, Serialize)]
+pub struct Sak {
+    pub sporsmal: Option<usize>,
+    /// Tid og tekst for spørsmålets første sted, så det kan kjennes igjen på tvers av kjøringer.
+    pub merke: Option<(i64, String)>,
+    pub poeng: f32,
+    pub fra: usize,
+    pub til: usize,
+    pub start_ms: i64,
+    pub slutt_ms: i64,
+    pub for_: String,
+    pub etter: String,
+    pub hoved: String,
+    pub fasit: String,
+    pub andre: Vec<String>,
+    pub p: f32,
+    pub signaler: Vec<super::tvil::Signal>,
+}
+
+pub fn saker(ord: &[Ord], fasit: &str, sp: &[Sporsmal]) -> Vec<Sak> {
+    let (feil, _, _) = feilsteder(ord, fasit);
+    let sak = |q, poeng, a: usize, b: usize, maalet: Vec<String>, andre, signaler| Sak {
+        p: ord[a..b].iter().map(|o| o.p).fold(1.0, f32::min),
+        signaler,
+        sporsmal: q,
+        merke: q.map(|n: usize| {
+            let t = &sp[n].steder[0];
+            (ord.get(t.fra).map_or(0, |o| o.start_ms), t.tekst.clone())
+        }),
+        poeng,
+        fra: a,
+        til: b,
+        start_ms: ord[a.saturating_sub(1)].start_ms,
+        slutt_ms: ord[b.min(ord.len() - 1)].slutt_ms,
+        for_: super::tvil::sett_sammen(&ord[a.saturating_sub(8)..a]),
+        etter: super::tvil::sett_sammen(&ord[b..(b + 6).min(ord.len())]),
+        hoved: norm(&super::tvil::sett_sammen(&ord[a..b])).join(" "),
+        fasit: maalet.join(" "),
+        andre,
+    };
+    let mut ut = Vec::new();
+    let mut truffet = vec![false; feil.len()];
+    for (n, q) in sp.iter().enumerate() {
+        for t in &q.steder {
+            let mut her = Vec::new();
+            for (i, f) in feil.iter().enumerate().filter(|(_, f)| treffer(t, f)) {
+                truffet[i] = true;
+                her.push(f);
+            }
+            let (a, b, maalet) = omraade(ord, t, &her);
+            let andre = q
+                .alternativer
+                .iter()
+                .map(|x| med_forslag(ord, t, (a, b), &x.tekst).join(" "))
+                .collect();
+            ut.push(sak(
+                Some(n),
+                q.poeng,
+                a,
+                b,
+                maalet,
+                andre,
+                t.signaler.clone(),
+            ));
+        }
+    }
+    for (f, _) in feil.iter().zip(&truffet).filter(|(_, t)| !**t) {
+        ut.push(sak(None, 0.0, f.fra, f.til, norm(&f.fasit), vec![], vec![]));
+    }
+    ut
+}
+
 #[derive(Debug, Serialize)]
 pub struct Resultat {
     pub feilsteder: usize,
@@ -82,12 +202,6 @@ pub fn maal(ord: &[Ord], fasit: &str, sp: &[Sporsmal], maks: usize, grense: f32)
     let mut riktige = 0;
     let mut med_valg = ord.to_vec();
     let mut skriv = 0;
-    let norm = |s: &str| -> Vec<String> {
-        tokens(s.split_whitespace())
-            .into_iter()
-            .map(|t| t.s)
-            .collect()
-    };
     for q in stilt {
         let truffet = q.steder.iter().any(|t| feil.iter().any(|f| treffer(t, f)));
         om_feil += usize::from(truffet);
@@ -100,31 +214,9 @@ pub fn maal(ord: &[Ord], fasit: &str, sp: &[Sporsmal], maks: usize, grense: f32)
                 continue;
             }
             skriv += her.iter().map(|f| f.ordfeil).sum::<usize>();
-            let (a, b) = (
-                her.iter().map(|f| f.fra).min().unwrap().min(t.fra),
-                her.iter().map(|f| f.til).max().unwrap().max(t.til),
-            );
-            let mut maalet = Vec::new();
-            let mut i = a;
-            while i <= b {
-                if let Some(f) = her.iter().find(|f| f.fra == i) {
-                    maalet.extend(norm(&f.fasit));
-                    if f.til > f.fra {
-                        i = f.til;
-                        continue;
-                    }
-                }
-                if i < b {
-                    maalet.extend(norm(&ord[i].tekst));
-                }
-                i += 1;
-            }
+            let (a, b, maalet) = omraade(ord, t, &her);
             for alt in &q.alternativer {
-                let mut ny: Vec<String> = Vec::new();
-                ord[a..t.fra].iter().for_each(|o| ny.extend(norm(&o.tekst)));
-                ny.extend(norm(&alt.tekst));
-                ord[t.til..b].iter().for_each(|o| ny.extend(norm(&o.tekst)));
-                if ny == maalet {
+                if med_forslag(ord, t, (a, b), &alt.tekst) == maalet {
                     fant = true;
                     for o in &mut med_valg[t.fra..t.til] {
                         o.tekst.clear();

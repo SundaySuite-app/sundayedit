@@ -77,7 +77,7 @@ pub fn smaaord(s: &str) -> bool {
             | "will" | "going" | "really" | "actually" | "now" | "some" | "here" | "our" | "your"
             | "their" | "these" | "those" | "which" | "who" | "when" | "because" | "us" | "am"
             | "would" | "maybe" | "quite" | "thanks" | "thank"
-            | "what" | "on" | "at" | "for" | "sort" | "kind" | "then" | "also" | "very"
+            | "what" | "on" | "for" | "sort" | "kind" | "then" | "also" | "very"
     )
 }
 
