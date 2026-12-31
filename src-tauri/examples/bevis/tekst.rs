@@ -380,6 +380,20 @@ impl Sammenligning {
 
 /// Grov norsk lydnøkkel: like nøkler betyr at ordene kan høres like ut.
 pub fn lyd(s: &str) -> String {
+    // Ett ord om gangen: «Bjarte Ibstebø» har ingen «ei»-lyd.
+    let mut ut = String::new();
+    for c in s
+        .split_whitespace()
+        .flat_map(|o| lyd_ord(o).chars().collect::<Vec<_>>())
+    {
+        if !ut.ends_with(c) {
+            ut.push(c);
+        }
+    }
+    ut
+}
+
+fn lyd_ord(s: &str) -> String {
     let mut s = rens(s);
     for (a, b) in [
         ("skj", "S"),
@@ -413,13 +427,7 @@ pub fn lyd(s: &str) -> String {
     ] {
         s = s.replace(a, b);
     }
-    let mut ut = String::new();
-    for c in s.chars() {
-        if !ut.ends_with(c) {
-            ut.push(c);
-        }
-    }
-    ut
+    s
 }
 
 #[cfg(test)]
@@ -476,6 +484,8 @@ mod tests {
     #[test]
     fn lydlike_navn() {
         assert_eq!(lyd("Thore"), lyd("Tore"));
+        assert_eq!(lyd("romer brevet"), lyd("Romerbrevet"));
+        assert!(likhet(&lyd("Bjarte Ibstebø"), &lyd("Bjarte Ydstebø")) > 0.85);
         assert!(likhet(&lyd("kerigma"), &lyd("kerygma")) > 0.99);
         assert!(likhet(&lyd("Solheim"), &lyd("Bakke")) < 0.5);
     }

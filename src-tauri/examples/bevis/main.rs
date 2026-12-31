@@ -6,6 +6,7 @@
 //!
 //! Alt skjer lokalt. Modellene leses fra BEVIS_MODELLER.
 
+mod hvisk;
 mod maal;
 mod nemo;
 mod ordliste;
@@ -109,11 +110,15 @@ fn lytt(a: &[String]) -> Res<()> {
     };
     println!("opptak     {sek:6.1} s");
     let t = Instant::now();
-    lagre("dagens", t, &whisper(turbo, &wav, sprak, &[])?)?;
-    if sprak == "no" {
+    lagre("dagens", t, &whisper(turbo.clone(), &wav, sprak, &[])?)?;
+    {
         let t = Instant::now();
-        let nb = m.join("nb-whisper/ggml-model-q5_0.bin");
-        lagre("forste", t, &whisper(nb, &wav, sprak, &ordliste)?)?;
+        let nb = if sprak == "no" {
+            m.join("nb-whisper/ggml-model-q5_0.bin")
+        } else {
+            turbo
+        };
+        lagre("forste", t, &hvisk::lytt(&nb, &pcm, sprak, &ordliste)?)?;
     }
     let env = ort::init().with_telemetry(false).build()?;
     let t = Instant::now();
