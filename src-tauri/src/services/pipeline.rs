@@ -20,7 +20,7 @@ use crate::services::diarize::{SpeakerTurn, assign_speakers};
 #[cfg(feature = "whisper")]
 use crate::services::doubt::join;
 use crate::services::doubt::text::{Lang, compare, tokens};
-use crate::services::doubt::{HeardWord, signals};
+use crate::services::doubt::{HeardWord, signals, signals::AnswerSource};
 use crate::services::library::{Recording, Step};
 use crate::services::wordlists::{self, Term};
 use crate::services::{questions, video, waveform};
@@ -377,6 +377,12 @@ fn fill(
             .questions
             .sort_by(|a, b| b.score.total_cmp(&a.score));
     }
+    // The rules know only «expected». The user is told where a suggestion really comes from.
+    for o in project.questions.iter_mut().flat_map(|q| &mut q.options) {
+        if o.source == AnswerSource::WordList && !terms.iter().any(|t| t.term == o.text) {
+            o.source = AnswerSource::Topic;
+        }
+    }
     project.validate().map_err(AppError::Invariant)?;
     Ok(fixed.terms)
 }
@@ -477,6 +483,7 @@ mod tests {
         assert!(q.speaker_id.is_some() && q.status == QuestionStatus::Open);
         assert_eq!(q.options.len(), 1);
         assert_eq!(q.options[0].text, "Ingrid Solheim");
+        assert_eq!(q.options[0].source, AnswerSource::Topic);
     }
 
     #[test]

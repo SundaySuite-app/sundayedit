@@ -258,6 +258,7 @@ const texts = {
   playing: ["Spiller", "Playing"],
   nextPlace: ["Hør neste sted", "Hear the next place"],
   sourceList: ["ordliste", "word list"],
+  sourceTopic: ["fra temaet", "from the topic"],
   sourceHeard: ["hørt", "heard"],
   nothingSaid: ["Ingenting blir sagt", "Nothing is said"],
   unknownVoice: ["Ukjent stemme", "Unknown voice"],

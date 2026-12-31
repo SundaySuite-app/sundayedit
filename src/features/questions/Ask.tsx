@@ -353,13 +353,18 @@ const count = (qs: Question[], state: Question["status"]["state"]) =>
 
 function Source({ source }: { source: AnswerSource }) {
   const t = useT();
-  const list = source === "word_list";
+  const from = {
+    word_list: { icon: "book", text: "sourceList" },
+    topic: { icon: "doc", text: "sourceTopic" },
+    heard: { icon: "wave", text: "sourceHeard" },
+  } as const;
+  const { icon, text } = from[source];
   return (
     <span
-      className={`rounded-tag inline-flex flex-none items-center gap-1.5 py-0.5 pr-2 pl-1.5 text-[15px] font-semibold ${list ? "bg-done/17 text-done" : "bg-ink/12 text-ink"}`}
+      className={`rounded-tag inline-flex flex-none items-center gap-1.5 py-0.5 pr-2 pl-1.5 text-[15px] font-semibold ${source === "word_list" ? "bg-done/17 text-done" : "bg-ink/12 text-ink"}`}
     >
-      <Icon name={list ? "book" : "wave"} />
-      {t(list ? "sourceList" : "sourceHeard")}
+      <Icon name={icon} />
+      {t(text)}
     </span>
   );
 }

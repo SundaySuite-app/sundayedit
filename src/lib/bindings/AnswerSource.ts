@@ -3,4 +3,4 @@
 /**
  * Where a suggested answer comes from. Always shown to the user.
  */
-export type AnswerSource = "heard" | "word_list";
+export type AnswerSource = "heard" | "word_list" | "topic";

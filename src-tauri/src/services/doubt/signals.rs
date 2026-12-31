@@ -17,6 +17,8 @@ pub enum AnswerSource {
     Heard,
     /// It is in the user's word list.
     WordList,
+    /// It is in what the user wrote about the recording.
+    Topic,
 }
 
 /// Why a place is in doubt.
