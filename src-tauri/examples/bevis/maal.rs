@@ -44,7 +44,7 @@ pub fn feilsteder(ord: &[Ord], fasit: &str) -> (Vec<Feilsted>, usize, usize) {
 }
 
 /// Treffer markeringen feilen? Et sted uten lengde må ligge inntil eller inne i det andre.
-fn treffer(t: &Tvil, f: &Feilsted) -> bool {
+pub fn treffer(t: &Tvil, f: &Feilsted) -> bool {
     if t.fra == t.til || f.fra == f.til {
         t.fra <= f.til && f.fra <= t.til
     } else {

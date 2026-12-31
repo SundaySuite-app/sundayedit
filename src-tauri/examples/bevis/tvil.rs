@@ -62,13 +62,34 @@ fn setningsstart(ord: &[Ord], i: usize) -> bool {
     i == 0 || ord[i - 1].tekst.ends_with(['.', '!', '?', ':'])
 }
 
-/// Småord der uenighet nesten aldri betyr noe for leseren.
-fn smaaord(s: &str) -> bool {
+/// Småord og fyllord. Er bare slike ord ulike, betyr det sjelden noe for den som leser.
+pub fn smaaord(s: &str) -> bool {
     matches!(
         s,
-        "og" | "å" | "eh" | "øh" | "ehm" | "hm" | "mm" | "ja" | "jo" | "da" | "så" | "altså"
+        "og" | "å" | "ja" | "jo" | "da" | "så" | "altså" | "at" | "det" | "den" | "er" | "en"
+            | "et" | "i" | "på" | "som" | "vi" | "du" | "jeg" | "nå" | "liksom" | "av"
+            // engelsk
+            | "and" | "so" | "the" | "a" | "an" | "that" | "this" | "you" | "know" | "like"
+            | "well" | "right" | "yeah" | "but" | "is" | "are" | "of" | "to" | "in" | "it"
+            | "think" | "or" | "as" | "oh" | "okay" | "just" | "there" | "we" | "mean"
+            | "have" | "had" | "do" | "did" | "does" | "my" | "me" | "he" | "she" | "they"
+            | "them" | "be" | "was" | "were" | "how" | "if" | "with" | "by" | "from" | "about"
+            | "will" | "going" | "really" | "actually" | "now" | "some" | "here" | "our" | "your"
+            | "their" | "these" | "those" | "which" | "who" | "when" | "because" | "us" | "am"
+            | "would" | "maybe" | "quite" | "thanks" | "thank"
+            | "what" | "on" | "at" | "for" | "sort" | "kind" | "then" | "also" | "very"
     )
 }
+
+pub fn bare_smaaord(a: &str, b: &str) -> bool {
+    tokens(a.split_whitespace())
+        .iter()
+        .chain(&tokens(b.split_whitespace()))
+        .all(|t| smaaord(&t.s))
+}
+
+/// Merker et sted der lytterne er enige om ordet, men skriver det ulikt.
+const SKRIVEMAATE: f32 = -1.0;
 
 pub fn finn(hoved: &[Ord], andre: &[Ord], ordliste: &[String]) -> Vec<Tvil> {
     let a = tokens(hoved.iter().map(|o| o.tekst.as_str()));
@@ -77,10 +98,35 @@ pub fn finn(hoved: &[Ord], andre: &[Ord], ordliste: &[String]) -> Vec<Tvil> {
     uenighet(hoved, andre, &a, &b, &mut ut);
     lav_sikkerhet(hoved, &mut ut);
     fra_ordliste(hoved, ordliste, &mut ut);
+    // Hørte begge det samme vanlige ordet, og er de sikre, er «large» neppe «Charge».
+    let uenig: Vec<(usize, usize)> = ut
+        .iter()
+        .filter(|t| t.signaler.contains(&Signal::Uenige))
+        .map(|t| (t.fra, t.til))
+        .collect();
+    ut.retain(|t| {
+        let smaa = hoved[t.fra..t.til]
+            .iter()
+            .all(|o| o.tekst.chars().next().is_some_and(char::is_lowercase));
+        let sikker = hoved[t.fra..t.til].iter().all(|o| o.p > 0.6);
+        let en = t.til == t.fra + 1;
+        !(t.signaler.contains(&Signal::LignerOrdliste)
+            && en
+            && smaa
+            && sikker
+            && !uenig.iter().any(|u| u.0 < t.til && t.fra < u.1))
+    });
     ulik_skrivemaate(hoved, &mut ut);
     let mut ut = slaa_sammen(hoved, ut);
     for t in &mut ut {
         t.poeng = poeng(hoved, t);
+        // Står navnet alt slik brukeren har skrevet det i ordlista, er det bekreftet.
+        if ordliste
+            .iter()
+            .any(|o| o.to_lowercase() == t.tekst.to_lowercase())
+        {
+            t.poeng = t.poeng.min(0.1);
+        }
     }
     ut
 }
@@ -89,11 +135,9 @@ fn uenighet(hoved: &[Ord], andre: &[Ord], a: &[Tok], b: &[Tok], ut: &mut Vec<Tvi
     for u in sammenlign(a, b).ulike {
         let ta: Vec<&str> = a[u.a.0..u.a.1].iter().map(|t| t.s.as_str()).collect();
         let tb: Vec<&str> = b[u.b.0..u.b.1].iter().map(|t| t.s.as_str()).collect();
-        if ta.iter().chain(&tb).all(|s| smaaord(s)) {
-            continue;
-        }
-        // Bare ulik orddeling: «menighets rådet» / «menighetsrådet».
-        let bare_deling = ta.concat() == tb.concat();
+        // Bare ulik skrivemåte: «menighets rådet» / «menighetsrådet», «organisation» /
+        // «organization». Navn som høres like ut, er derimot verdt å spørre om.
+        let (la, lb) = (lyd(&ta.concat()), lyd(&tb.concat()));
         let (fra, til) = if u.a.0 == u.a.1 {
             let i = a.get(u.a.0).map_or(hoved.len(), |t| t.fra);
             (i, i)
@@ -105,6 +149,15 @@ fn uenighet(hoved: &[Ord], andre: &[Ord], a: &[Tok], b: &[Tok], ut: &mut Vec<Tvi
         } else {
             uten_kanter(&sett_sammen(&andre[b[u.b.0].fra..b[u.b.1 - 1].til]))
         };
+        let navn = (fra..til).any(|i| {
+            !setningsstart(hoved, i)
+                && hoved[i]
+                    .tekst
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_uppercase)
+        });
+        let bare_deling = ta.concat() == tb.concat() || (la == lb && !navn);
         let mut signaler = vec![Signal::Uenige];
         let tall = |v: &[&str]| v.iter().any(|s| s.chars().any(|c| c.is_ascii_digit()));
         if tall(&ta) || tall(&tb) {
@@ -119,7 +172,7 @@ fn uenighet(hoved: &[Ord], andre: &[Ord], a: &[Tok], b: &[Tok], ut: &mut Vec<Tvi
                 kilde: Kilde::Hort,
             }],
             signaler,
-            poeng: if bare_deling { -1.0 } else { 0.0 },
+            poeng: if bare_deling { SKRIVEMAATE } else { 0.0 },
         });
     }
 }
@@ -260,7 +313,7 @@ fn slaa_sammen(hoved: &[Ord], mut t: Vec<Tvil>) -> Vec<Tvil> {
                 s.tekst = uten_kanter(&sett_sammen(&hoved[fra..til]));
             }
             s.signaler.extend(n.signaler);
-            s.poeng = s.poeng.max(n.poeng);
+            s.poeng = s.poeng.min(n.poeng);
         } else {
             ut.push(n);
         }
@@ -307,6 +360,17 @@ fn poeng(hoved: &[Ord], t: &Tvil) -> f32 {
     if t.fra < t.til && !setningsstart(hoved, t.fra) && navn(&t.tekst) {
         x += 0.1;
     }
+    // Markeres i teksten, men er ikke verdt et spørsmål. «ikke» er med vilje ikke et småord.
+    let bare_smaa = if t.alternativer.is_empty() {
+        bare_smaaord(&t.tekst, "")
+    } else {
+        t.alternativer
+            .iter()
+            .all(|a| bare_smaaord(&t.tekst, &a.tekst))
+    };
+    if bare_smaa {
+        x -= 0.4;
+    }
     // Korte ord og ren innsetting/utelatelse er som regel uviktig for den som leser.
     let lengst = t
         .alternativer
@@ -329,10 +393,14 @@ pub fn samle(tvil: Vec<Tvil>) -> Vec<Sporsmal> {
     let mut grupper: Vec<(String, Sporsmal)> = Vec::new();
     for t in tvil {
         let forste = t.alternativer.first().map_or("", |a| a.tekst.as_str());
+        // Et navn er ett spørsmål uansett hva den andre hørte. Andre ord må ha samme forslag.
+        let navn = t.tekst.chars().next().is_some_and(char::is_uppercase);
         let n = if t.tekst.is_empty() {
-            format!("+{}|{}", t.fra, forste.to_lowercase())
-        } else {
+            format!("+{}", t.fra)
+        } else if navn {
             t.tekst.to_lowercase()
+        } else {
+            format!("{}|{}", t.tekst.to_lowercase(), forste.to_lowercase())
         };
         if let Some((_, s)) = grupper.iter_mut().find(|(k, _)| *k == n) {
             let har: HashSet<String> = s
@@ -346,7 +414,9 @@ pub fn samle(tvil: Vec<Tvil>) -> Vec<Sporsmal> {
                     .filter(|a| !har.contains(&a.tekst.to_lowercase()))
                     .cloned(),
             );
-            s.poeng = s.poeng.max(t.poeng) + 0.05;
+            // Samme feil mange steder er viktigere, men bare når det finnes noe å velge.
+            let mer = if t.alternativer.is_empty() { 0.0 } else { 0.05 };
+            s.poeng = s.poeng.max(t.poeng) + mer;
             s.steder.push(t);
         } else {
             grupper.push((
@@ -393,6 +463,23 @@ mod tests {
         assert_eq!(t[0].alternativer[0].tekst, "Romerbrevet");
         let r = o("vi leser fra Romerbrevet, og Romerbrevets forfatter");
         assert!(finn(&r, &r, &l).is_empty());
+    }
+    #[test]
+    fn navn_som_alt_staar_i_ordlista_blir_ikke_spurt_om() {
+        let l = ["DTEK".to_string()];
+        let t = finn(&o("vi jobber i DTEK nå"), &o("vi jobber i detek nå"), &l);
+        assert!(t.iter().all(|t| t.poeng <= 0.1));
+        let t = finn(&o("vi jobber i Ditek nå"), &o("vi jobber i DTEC nå"), &[]);
+        assert!(t[0].poeng >= 0.4);
+    }
+    #[test]
+    fn ulik_skrivemaate_av_vanlige_ord_er_ikke_et_sporsmaal() {
+        let t = finn(
+            &o("en stor organisation her"),
+            &o("en stor organization her"),
+            &[],
+        );
+        assert!(t.iter().all(|t| t.poeng < 0.4));
     }
     #[test]
     fn like_tekster_gir_ingen_tvil() {

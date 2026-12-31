@@ -89,7 +89,16 @@ impl Tjener {
     /// Vurderer spørsmålene i bolker og setter nye poeng. Rører aldri selve teksten.
     pub fn vurder(&self, ord: &[Ord], tema: &str, sp: &mut [Sporsmal]) -> Res<()> {
         const BOLK: usize = 8;
-        for bolk in sp.chunks_mut(BOLK) {
+        // Lista er sortert. Saker reglene nesten avskriver, og alt etter de 24 øverste, blir
+        // uansett bare markert i teksten, så dem slipper modellen å bruke tid på.
+        const MAKS: usize = 24;
+        const MINST: f32 = 0.25;
+        let antall = sp
+            .iter()
+            .take(MAKS)
+            .take_while(|q| q.poeng >= MINST)
+            .count();
+        for bolk in sp[..antall].chunks_mut(BOLK) {
             let n = bolk.len();
             let saker: Vec<Value> = bolk
                 .iter()

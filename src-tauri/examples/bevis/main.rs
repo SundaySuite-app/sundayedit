@@ -97,6 +97,9 @@ fn lytt(a: &[String]) -> Res<()> {
     let m = modeller();
     let turbo = hjem().join("models/ggml-large-v3-turbo.bin");
     let mut tider = serde_json::Map::new();
+    // BEVIS_BARE=forste kjører bare den ene lytteren om igjen.
+    let bare = std::env::var("BEVIS_BARE").unwrap_or_default();
+    let med = |navn: &str| bare.is_empty() || bare == navn;
     let mut lagre = |navn: &str, t: Instant, ord: &[Ord]| -> Res<()> {
         let s = t.elapsed().as_secs_f64();
         println!("{navn:<10} {s:6.1} s   {} ord", ord.len());
@@ -109,9 +112,11 @@ fn lytt(a: &[String]) -> Res<()> {
         Ok(())
     };
     println!("opptak     {sek:6.1} s");
-    let t = Instant::now();
-    lagre("dagens", t, &whisper(turbo.clone(), &wav, sprak, &[])?)?;
-    {
+    if med("dagens") {
+        let t = Instant::now();
+        lagre("dagens", t, &whisper(turbo.clone(), &wav, sprak, &[])?)?;
+    }
+    if med("forste") {
         let t = Instant::now();
         let nb = if sprak == "no" {
             m.join("nb-whisper/ggml-model-q5_0.bin")
@@ -119,6 +124,9 @@ fn lytt(a: &[String]) -> Res<()> {
             turbo
         };
         lagre("forste", t, &hvisk::lytt(&nb, &pcm, sprak, &ordliste)?)?;
+    }
+    if !med("andre") {
+        return Ok(());
     }
     let env = ort::init().with_telemetry(false).build()?;
     let t = Instant::now();
@@ -183,6 +191,28 @@ fn maal_opptak(a: &[String]) -> Res<()> {
         )?;
         tjener.vurder(&hoved, flagg("--tema").map_or("", |s| s), &mut sp)?;
         sek = t.elapsed().as_secs_f64();
+    }
+    if let Some(ut) = flagg("--avvik") {
+        let (feil, _, _) = maal::feilsteder(&hoved, &fasit);
+        let liste: Vec<_> = feil
+            .iter()
+            .map(|f| {
+                let q = sp
+                    .iter()
+                    .find(|q| q.steder.iter().any(|t| maal::treffer(t, f)));
+                let t = q.and_then(|q| q.steder.iter().find(|t| maal::treffer(t, f)));
+                let o = &hoved[f.fra.min(hoved.len() - 1)];
+                json!({
+                    "ms": o.start_ms, "ordfeil": f.ordfeil,
+                    "for": tvil::sett_sammen(&hoved[f.fra.saturating_sub(7)..f.fra]),
+                    "hoved": tvil::sett_sammen(&hoved[f.fra..f.til]), "fasit": f.fasit,
+                    "etter": tvil::sett_sammen(&hoved[f.til..(f.til + 5).min(hoved.len())]),
+                    "tvil": t.map(|t| json!({"tekst": t.tekst, "valg": t.alternativer,
+                        "signaler": t.signaler, "poeng": q.map(|q| q.poeng)})),
+                })
+            })
+            .collect();
+        std::fs::write(ut, serde_json::to_string_pretty(&liste)?)?;
     }
     let grense: f32 = flagg("--grense").map_or(Ok(0.4), |g| g.parse())?;
     let r = maal::maal(&hoved, &fasit, &sp, 15, grense);

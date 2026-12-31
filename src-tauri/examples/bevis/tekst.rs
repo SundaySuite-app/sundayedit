@@ -154,19 +154,88 @@ const SMAA: [&str; 13] = [
     "null", "en", "to", "tre", "fire", "fem", "seks", "sju", "åtte", "ni", "ti", "elleve", "tolv",
 ];
 
+fn har_siffer(s: &str) -> bool {
+    s.chars().any(|c| c.is_ascii_digit())
+}
+
+fn engelsk() -> bool {
+    ENGELSK.load(Ordering::Relaxed)
+}
+
+fn fyllord(s: &str) -> bool {
+    match s {
+        "uh" | "um" | "uhm" | "hmm" | "hm" | "mm" | "mhm" | "eh" | "øh" | "ehm" | "ah" => true,
+        "er" => engelsk(),
+        _ => false,
+    }
+}
+
+/// Engelske sammentrekninger skrives helt ut: «we've» og «we have» er det samme.
+fn skriv_ut(del: &str) -> Vec<String> {
+    if !engelsk() {
+        return vec![rens(del)];
+    }
+    let l = del.to_lowercase().replace('’', "'");
+    let l = l.trim_matches(|c: char| !c.is_alphanumeric() && c != '%');
+    let hele = match l {
+        "can't" | "cannot" => "can not",
+        "won't" => "will not",
+        "gonna" => "going to",
+        "wanna" => "want to",
+        "kinda" => "kind of",
+        "alright" => "all right",
+        "ok" => "okay",
+        "yes" | "yep" => "yeah",
+        "let's" => "let us",
+        "3rd" => "third",
+        "2nd" => "second",
+        "1st" => "first",
+        _ => "",
+    };
+    if !hele.is_empty() {
+        return hele.split(' ').map(String::from).collect();
+    }
+    for (kort, langt) in [
+        ("n't", "not"),
+        ("'ve", "have"),
+        ("'re", "are"),
+        ("'ll", "will"),
+        ("'m", "am"),
+        ("'d", "would"),
+        ("%", "percent"),
+    ] {
+        if let Some(r) = l.strip_suffix(kort) {
+            return vec![rens(r), langt.into()];
+        }
+    }
+    match l.strip_suffix("'s") {
+        Some(
+            r
+            @ ("it" | "that" | "there" | "what" | "he" | "she" | "here" | "who" | "where" | "how"),
+        ) => vec![r.into(), "is".into()],
+        _ => vec![rens(l)],
+    }
+}
+
 /// Små bokstaver, uten tegnsetting, og med tall skrevet på samme måte, slik at «14 000» og
 /// «fjorten tusen» teller som likt.
 pub fn tokens<'a>(ord: impl Iterator<Item = &'a str>) -> Vec<Tok> {
     let mut inn: Vec<Tok> = Vec::new();
     for (i, o) in ord.enumerate() {
         for del in o.split(['-', '–', '—', '/', ' ']) {
-            let s = rens(del);
-            if !s.is_empty() {
-                inn.push(Tok {
-                    s,
-                    fra: i,
-                    til: i + 1,
-                });
+            for s in skriv_ut(del) {
+                if s.is_empty() || fyllord(&s) {
+                    continue;
+                }
+                // «of of of»: stamming og gjentakelser er ikke forskjell i innhold.
+                match inn.last_mut().filter(|t| t.s == s && !har_siffer(&s)) {
+                    Some(t) => t.til = i + 1,
+                    None => inn.push(Tok {
+                        s,
+                        fra: i,
+                        til: i + 1,
+                    }),
+                }
             }
         }
     }
