@@ -28,6 +28,7 @@ pub mod compose;
 pub mod deeplink;
 pub mod diarize;
 pub mod document;
+pub mod doubt;
 pub mod effects;
 pub mod export;
 pub mod export_presets;
@@ -39,6 +40,8 @@ pub mod http;
 pub mod karaoke;
 pub mod llm;
 pub mod media_cache;
+#[cfg(onnx)]
+pub mod onnx;
 pub mod operations;
 pub mod project_file;
 pub mod reflow;
@@ -47,4 +50,6 @@ pub mod style_presets;
 pub mod tiles;
 pub mod timeline_ops;
 pub mod video;
+#[cfg(onnx)]
+pub mod voices;
 pub mod waveform;

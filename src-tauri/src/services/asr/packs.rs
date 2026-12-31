@@ -1,0 +1,539 @@
+//! The models, as packs the user understands: Norwegian, English, speakers.
+//!
+//! Every file is pinned to one revision, one size and one checksum — exactly the files that
+//! were measured. A download goes to a `.part` file and only gets its real name once the
+//! checksum matches, so a half or altered file can never be used.
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use ts_rs::TS;
+
+use crate::error::{AppError, AppResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+#[ts(export, export_to = "../../src/lib/bindings/ModelPack.ts")]
+pub enum ModelPack {
+    Norwegian,
+    English,
+    Speakers,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/ModelPackInfo.ts")]
+pub struct ModelPackInfo {
+    pub pack: ModelPack,
+    /// What the user has to download, in bytes.
+    #[ts(type = "number")]
+    pub download_bytes: u64,
+    pub installed: bool,
+    /// The models inside, with maker and licence — shown under «Om».
+    pub credits: Vec<ModelCredit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/ModelCredit.ts")]
+pub struct ModelCredit {
+    pub name: String,
+    pub maker: String,
+    pub license: String,
+}
+
+/// Streamed to the UI while a pack downloads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/PackProgress.ts")]
+pub struct PackProgress {
+    pub pack: ModelPack,
+    #[ts(type = "number")]
+    pub done_bytes: u64,
+    #[ts(type = "number")]
+    pub total_bytes: u64,
+}
+
+struct Source {
+    url: &'static str,
+    bytes: u64,
+    sha256: &'static str,
+    target: Target,
+}
+
+enum Target {
+    /// Saved as it is, at this path under the models folder.
+    File(&'static str),
+    /// A .tar.bz2: each listed file is unpacked into the folder.
+    Archive(&'static str, &'static [Packed]),
+}
+
+struct Packed {
+    name: &'static str,
+    bytes: u64,
+    sha256: &'static str,
+}
+
+macro_rules! hf {
+    ($repo:literal, $rev:literal, $file:literal) => {
+        concat!(
+            "https://huggingface.co/",
+            $repo,
+            "/resolve/",
+            $rev,
+            "/",
+            $file
+        )
+    };
+}
+
+/// Turns sound into the features both second listeners read.
+const MEL: Source = Source {
+    url: hf!(
+        "KlangAI/pianissimo-no-onnx",
+        "787efb7be7493f05df20fa8693772d68ce1f3304",
+        "nemo128.onnx"
+    ),
+    bytes: 138_824,
+    sha256: "5b4a84c52eeaa615dc46d781cc7e4598f9b432184831d57493c48adcd01371a9",
+    target: Target::File("pianissimo/nemo128.onnx"),
+};
+
+const NORWEGIAN: &[Source] = &[
+    Source {
+        url: hf!(
+            "NbAiLab/nb-whisper-large",
+            "8c6249fdeeb4dcd05e5735a4c39640607eb6e4ac",
+            "ggml-model-q5_0.bin"
+        ),
+        bytes: 1_081_140_203,
+        sha256: "feb5951ae694a62cfeb81fb501f6cfa8cc50d96bcddb1e4e8215f7006bac23a2",
+        target: Target::File("nb-whisper-large-q5_0.bin"),
+    },
+    Source {
+        url: hf!(
+            "KlangAI/pianissimo-no-onnx",
+            "787efb7be7493f05df20fa8693772d68ce1f3304",
+            "encoder-model.int8.onnx"
+        ),
+        bytes: 648_153_975,
+        sha256: "dda868690225e5348ac1c2cc31957959afe1970119bd6542559f6845a111309a",
+        target: Target::File("pianissimo/encoder-model.int8.onnx"),
+    },
+    Source {
+        url: hf!(
+            "KlangAI/pianissimo-no-onnx",
+            "787efb7be7493f05df20fa8693772d68ce1f3304",
+            "decoder_joint-model.int8.onnx"
+        ),
+        bytes: 53_639_765,
+        sha256: "073abf9dfd0ce7b6599dd601d42282b2f080da10afae634f2c7989b153295314",
+        target: Target::File("pianissimo/decoder_joint-model.int8.onnx"),
+    },
+    Source {
+        url: hf!(
+            "KlangAI/pianissimo-no-onnx",
+            "787efb7be7493f05df20fa8693772d68ce1f3304",
+            "tokenizer.model"
+        ),
+        bytes: 360_916,
+        sha256: "eacec2b0a77f336d4a2ca4a25a7047575d3c2b74de47e997f4c205126ed3135e",
+        target: Target::File("pianissimo/tokenizer.model"),
+    },
+    Source {
+        url: hf!(
+            "KlangAI/pianissimo-no-onnx",
+            "787efb7be7493f05df20fa8693772d68ce1f3304",
+            "vocab.txt"
+        ),
+        bytes: 93_939,
+        sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+        target: Target::File("pianissimo/vocab.txt"),
+    },
+    MEL,
+];
+
+const ENGLISH: &[Source] = &[
+    Source {
+        url: hf!(
+            "ggerganov/whisper.cpp",
+            "5359861c739e955e79d9a303bcbc70fb988958b1",
+            "ggml-large-v3-turbo.bin"
+        ),
+        bytes: 1_624_555_275,
+        sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+        // Same name as before 1.0, so nobody downloads it twice.
+        target: Target::File("ggml-large-v3-turbo.bin"),
+    },
+    Source {
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
+        bytes: 488_140_948,
+        sha256: "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
+        target: Target::Archive(
+            "parakeet",
+            &[
+                Packed {
+                    name: "decoder.int8.onnx",
+                    bytes: 11_845_274,
+                    sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+                },
+                Packed {
+                    name: "encoder.int8.onnx",
+                    bytes: 42_455_691,
+                    sha256: "d3b34b1c10a55f1346d8d7d9ab20e162ecda65dc128c3eb46cc80580d5e126ec",
+                },
+                Packed {
+                    name: "encoder.int8.weights",
+                    bytes: 610_897_920,
+                    sha256: "20ae5418d9d0a91e0ebe711d1c308dc01b63995aa7e46da42ab2b4e53106e98f",
+                },
+                Packed {
+                    name: "joiner.int8.onnx",
+                    bytes: 6_355_277,
+                    sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+                },
+                Packed {
+                    name: "tokens.txt",
+                    bytes: 93_939,
+                    sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+                },
+            ],
+        ),
+    },
+    MEL,
+];
+
+const SPEAKERS: &[Source] = &[
+    Source {
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+        bytes: 6_958_444,
+        sha256: "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+        target: Target::Archive(
+            "speakers",
+            &[Packed {
+                name: "model.onnx",
+                bytes: 5_992_913,
+                sha256: "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+            }],
+        ),
+    },
+    Source {
+        url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+        bytes: 28_281_165,
+        sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+        target: Target::File("speakers/voice.onnx"),
+    },
+];
+
+impl ModelPack {
+    pub const ALL: [ModelPack; 3] = [Self::Norwegian, Self::English, Self::Speakers];
+
+    /// The pack that listens to `language` ("no" or "en").
+    pub fn for_language(language: &str) -> Self {
+        if language == "en" {
+            Self::English
+        } else {
+            Self::Norwegian
+        }
+    }
+
+    fn sources(self) -> &'static [Source] {
+        match self {
+            Self::Norwegian => NORWEGIAN,
+            Self::English => ENGLISH,
+            Self::Speakers => SPEAKERS,
+        }
+    }
+
+    pub fn is_installed(self, models: &Path) -> bool {
+        self.sources().iter().all(|s| s.is_installed(models))
+    }
+
+    pub fn info(self, models: &Path) -> ModelPackInfo {
+        let credit = |name: &str, maker: &str, license: &str| ModelCredit {
+            name: name.into(),
+            maker: maker.into(),
+            license: license.into(),
+        };
+        ModelPackInfo {
+            pack: self,
+            download_bytes: self.sources().iter().map(|s| s.bytes).sum(),
+            installed: self.is_installed(models),
+            credits: match self {
+                Self::Norwegian => vec![
+                    credit("NB-Whisper Large", "Nasjonalbiblioteket", "Apache 2.0"),
+                    credit("Pianissimo", "Klang AI", "CC BY 4.0"),
+                ],
+                Self::English => vec![
+                    credit("Whisper large-v3-turbo", "OpenAI", "MIT"),
+                    credit("Parakeet TDT 0.6B v3", "NVIDIA", "CC BY 4.0"),
+                ],
+                Self::Speakers => vec![
+                    credit("Segmentation 3.0", "pyannote", "MIT"),
+                    credit("CAM++", "3D-Speaker", "Apache 2.0"),
+                ],
+            },
+        }
+    }
+}
+
+fn has_size(p: &Path, bytes: u64) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == bytes)
+}
+
+impl Source {
+    fn is_installed(&self, models: &Path) -> bool {
+        match self.target {
+            Target::File(p) => has_size(&models.join(p), self.bytes),
+            Target::Archive(dir, files) => files
+                .iter()
+                .all(|f| has_size(&models.join(dir).join(f.name), f.bytes)),
+        }
+    }
+}
+
+// ── Where each model lives ──────────────────────────────────────────────────
+
+pub fn whisper_model(models: &Path, language: &str) -> PathBuf {
+    models.join(if language == "en" {
+        "ggml-large-v3-turbo.bin"
+    } else {
+        "nb-whisper-large-q5_0.bin"
+    })
+}
+pub fn pianissimo_dir(models: &Path) -> PathBuf {
+    models.join("pianissimo")
+}
+pub fn parakeet_dir(models: &Path) -> PathBuf {
+    models.join("parakeet")
+}
+pub fn mel_model(models: &Path) -> PathBuf {
+    models.join("pianissimo/nemo128.onnx")
+}
+pub fn segmentation_model(models: &Path) -> PathBuf {
+    models.join("speakers/model.onnx")
+}
+pub fn voice_model(models: &Path) -> PathBuf {
+    models.join("speakers/voice.onnx")
+}
+
+// ── Download ────────────────────────────────────────────────────────────────
+
+fn part_path(p: &Path) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(".part");
+    PathBuf::from(s)
+}
+
+/// Fetch whatever is missing from `pack`. Files already in place are not fetched again.
+pub async fn download(
+    pack: ModelPack,
+    models: &Path,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(PackProgress),
+) -> AppResult<()> {
+    let total: u64 = pack.sources().iter().map(|s| s.bytes).sum();
+    let mut before = 0;
+    let mut report = |done| {
+        on_progress(PackProgress {
+            pack,
+            done_bytes: done,
+            total_bytes: total,
+        })
+    };
+    for s in pack.sources() {
+        if !s.is_installed(models) {
+            fetch(s, models, cancel, |n| report(before + n)).await?;
+        }
+        before += s.bytes;
+        report(before);
+    }
+    Ok(())
+}
+
+async fn fetch(
+    s: &Source,
+    models: &Path,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(u64),
+) -> AppResult<()> {
+    let target = match s.target {
+        Target::File(p) => models.join(p),
+        Target::Archive(dir, _) => models.join(format!("{dir}.tar.bz2")),
+    };
+    std::fs::create_dir_all(target.parent().unwrap_or(models))?;
+    let part = part_path(&target);
+    let result = fetch_to(s, &part, cancel, &mut progress).await;
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&part);
+        return Err(e);
+    }
+    match s.target {
+        Target::File(_) => std::fs::rename(&part, &target)?,
+        Target::Archive(dir, files) => {
+            let dir = models.join(dir);
+            let archive = part.clone();
+            let unpacked = tokio::task::spawn_blocking(move || unpack(&archive, &dir, files))
+                .await
+                .map_err(|e| AppError::Internal(format!("unpack: {e}")))?;
+            let _ = std::fs::remove_file(&part);
+            unpacked?;
+        }
+    }
+    Ok(())
+}
+
+async fn fetch_to(
+    s: &Source,
+    part: &Path,
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(u64),
+) -> AppResult<()> {
+    let net = |e: reqwest::Error| AppError::Network(e.to_string());
+    let mut resp = crate::services::http::client()
+        .get(s.url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(net)?;
+    let mut file = std::fs::File::create(part)?;
+    let mut hash = Sha256::new();
+    let mut n = 0u64;
+    while let Some(bytes) = resp.chunk().await.map_err(net)? {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(AppError::Cancelled);
+        }
+        n += bytes.len() as u64;
+        if n > s.bytes {
+            break; // Not the file we pinned; the checksum below says so.
+        }
+        file.write_all(&bytes)?;
+        hash.update(&bytes);
+        progress(n);
+    }
+    file.sync_all()?;
+    check(&hex(&hash.finalize()), s.sha256)
+}
+
+/// Unpack exactly the `wanted` files from a .tar.bz2 into `dir`, whatever folder they lie in
+/// inside the archive. Nothing else is written, so an archive can't place files elsewhere.
+fn unpack(archive: &Path, dir: &Path, wanted: &[Packed]) -> AppResult<()> {
+    std::fs::create_dir_all(dir)?;
+    let file = std::io::BufReader::new(std::fs::File::open(archive)?);
+    let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(file));
+    let mut found = 0;
+    for entry in tar.entries()? {
+        let mut entry = entry?;
+        let path = entry.path()?.into_owned();
+        let Some(w) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| wanted.iter().find(|w| w.name == n))
+        else {
+            continue;
+        };
+        let part = part_path(&dir.join(w.name));
+        let mut out = std::fs::File::create(&part)?;
+        let mut hash = Sha256::new();
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = entry.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hash.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+        }
+        out.sync_all()?;
+        if let Err(e) = check(&hex(&hash.finalize()), w.sha256) {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        std::fs::rename(&part, dir.join(w.name))?;
+        found += 1;
+    }
+    if found < wanted.len() {
+        return Err(AppError::Network(
+            "the model archive is missing files".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn check(got: &str, want: &str) -> AppResult<()> {
+    if got == want {
+        Ok(())
+    } else {
+        Err(AppError::Network(
+            "the downloaded model does not match its checksum".into(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_source_is_pinned() {
+        for s in ModelPack::ALL.iter().flat_map(|p| p.sources()) {
+            assert_eq!(s.sha256.len(), 64, "{}", s.url);
+            assert!(s.bytes > 0 && s.url.starts_with("https://"));
+            assert!(!s.url.contains("/resolve/main/"), "{}", s.url);
+        }
+    }
+
+    #[test]
+    fn installed_means_every_file_at_its_exact_size() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!ModelPack::Speakers.is_installed(d.path()));
+        std::fs::create_dir_all(d.path().join("speakers")).unwrap();
+        for (n, size) in [("model.onnx", 5_992_913), ("voice.onnx", 28_281_165)] {
+            let f = std::fs::File::create(d.path().join("speakers").join(n)).unwrap();
+            f.set_len(size).unwrap();
+        }
+        assert!(ModelPack::Speakers.is_installed(d.path()));
+        let f = std::fs::File::create(d.path().join("speakers/voice.onnx")).unwrap();
+        f.set_len(100).unwrap();
+        assert!(!ModelPack::Speakers.is_installed(d.path()));
+    }
+
+    fn archive(path: &Path, name: &str, body: &[u8]) {
+        let enc = bzip2::write::BzEncoder::new(
+            std::fs::File::create(path).unwrap(),
+            bzip2::Compression::fast(),
+        );
+        let mut tar = tar::Builder::new(enc);
+        let mut h = tar::Header::new_gnu();
+        h.set_size(body.len() as u64);
+        h.set_mode(0o644);
+        h.set_cksum();
+        tar.append_data(&mut h, name, body).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn unpacks_only_what_matches_the_checksum() {
+        const HELLO: &[Packed] = &[Packed {
+            name: "a.txt",
+            bytes: 5,
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+        }];
+        let d = tempfile::tempdir().unwrap();
+        let (a, out) = (d.path().join("a.tar.bz2"), d.path().join("out"));
+        archive(&a, "folder/a.txt", b"hello");
+        unpack(&a, &out, HELLO).unwrap();
+        assert_eq!(std::fs::read(out.join("a.txt")).unwrap(), b"hello");
+
+        std::fs::remove_file(out.join("a.txt")).unwrap();
+        archive(&a, "folder/a.txt", b"hacked");
+        assert!(unpack(&a, &out, HELLO).is_err());
+        assert!(!out.join("a.txt").exists());
+        archive(&a, "folder/b.txt", b"hello");
+        assert!(unpack(&a, &out, HELLO).is_err());
+    }
+}

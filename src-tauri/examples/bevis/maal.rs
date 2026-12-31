@@ -3,8 +3,11 @@
 use serde::Serialize;
 use sundayedit_lib::services::asr::calibration::{ConfidenceInterval, wilson_interval};
 
-use super::tekst::{Ord, Tok, sammenlign, tokens};
-use super::tvil::{Sporsmal, Tvil};
+use sundayedit_lib::services::doubt::{
+    HeardWord, join,
+    signals::{Doubt, DoubtGroup, DoubtSignal},
+    text::{Lang, Tok, compare, tokens},
+};
 
 #[derive(Debug, Serialize, Clone)]
 pub struct Feilsted {
@@ -14,19 +17,19 @@ pub struct Feilsted {
     pub ordfeil: usize,
 }
 
-pub fn feilsteder(ord: &[Ord], fasit: &str) -> (Vec<Feilsted>, usize, usize) {
-    let a = tokens(ord.iter().map(|o| o.tekst.as_str()));
-    let b = tokens(fasit.split_whitespace());
-    let s = sammenlign(&a, &b);
+pub fn feilsteder(ord: &[HeardWord], fasit: &str, sprak: Lang) -> (Vec<Feilsted>, usize, usize) {
+    let a = tokens(ord.iter().map(|o| o.text.as_str()), sprak);
+    let b = tokens(fasit.split_whitespace(), sprak);
+    let s = compare(&a, &b);
     let steder = s
-        .ulike
+        .diffs
         .iter()
         .map(|u| {
             let (fra, til) = if u.a.0 == u.a.1 {
-                let i = a.get(u.a.0).map_or(ord.len(), |t| t.fra);
+                let i = a.get(u.a.0).map_or(ord.len(), |t| t.from);
                 (i, i)
             } else {
-                (a[u.a.0].fra, a[u.a.1 - 1].til)
+                (a[u.a.0].from, a[u.a.1 - 1].to)
             };
             Feilsted {
                 fra,
@@ -40,62 +43,77 @@ pub fn feilsteder(ord: &[Ord], fasit: &str) -> (Vec<Feilsted>, usize, usize) {
             }
         })
         .collect();
-    (steder, s.feil(), b.len())
+    (steder, s.errors(), b.len())
 }
 
 /// Treffer markeringen feilen? Et sted uten lengde må ligge inntil eller inne i det andre.
-pub fn treffer(t: &Tvil, f: &Feilsted) -> bool {
-    if t.fra == t.til || f.fra == f.til {
-        t.fra <= f.til && f.fra <= t.til
+pub fn treffer(t: &Doubt, f: &Feilsted) -> bool {
+    if t.from == t.to || f.fra == f.til {
+        t.from <= f.til && f.fra <= t.to
     } else {
-        t.fra < f.til && f.fra < t.til
+        t.from < f.til && f.fra < t.to
     }
 }
 
-fn norm(s: &str) -> Vec<String> {
-    tokens(s.split_whitespace())
+fn norm(s: &str, sprak: Lang) -> Vec<String> {
+    tokens(s.split_whitespace(), sprak)
         .into_iter()
         .map(|t| t.s)
         .collect()
 }
 
 /// Området som dekker både tvilen og feilene den treffer, og hva fasiten sier der.
-fn omraade(ord: &[Ord], t: &Tvil, her: &[&Feilsted]) -> (usize, usize, Vec<String>) {
+fn omraade(
+    ord: &[HeardWord],
+    t: &Doubt,
+    her: &[&Feilsted],
+    sprak: Lang,
+) -> (usize, usize, Vec<String>) {
     let a = her
         .iter()
         .map(|f| f.fra)
-        .chain([t.fra])
+        .chain([t.from])
         .min()
-        .unwrap_or(t.fra);
+        .unwrap_or(t.from);
     let b = her
         .iter()
         .map(|f| f.til)
-        .chain([t.til])
+        .chain([t.to])
         .max()
-        .unwrap_or(t.til);
+        .unwrap_or(t.to);
     let mut maalet = Vec::new();
     let mut i = a;
     while i <= b {
         if let Some(f) = her.iter().find(|f| f.fra == i) {
-            maalet.extend(norm(&f.fasit));
+            maalet.extend(norm(&f.fasit, sprak));
             if f.til > f.fra {
                 i = f.til;
                 continue;
             }
         }
         if i < b {
-            maalet.extend(norm(&ord[i].tekst));
+            maalet.extend(norm(&ord[i].text, sprak));
         }
         i += 1;
     }
     (a, b, maalet)
 }
 
-fn med_forslag(ord: &[Ord], t: &Tvil, (a, b): (usize, usize), alt: &str) -> Vec<String> {
+fn med_forslag(
+    ord: &[HeardWord],
+    t: &Doubt,
+    (a, b): (usize, usize),
+    alt: &str,
+    sprak: Lang,
+) -> Vec<String> {
     let mut ny: Vec<String> = Vec::new();
-    ord[a..t.fra].iter().for_each(|o| ny.extend(norm(&o.tekst)));
-    ny.extend(norm(alt));
-    ord[t.til..b].iter().for_each(|o| ny.extend(norm(&o.tekst)));
+    ord[a..t.from]
+        .iter()
+        .for_each(|o| ny.extend(norm(&o.text, sprak)));
+    ny.extend(norm(alt, sprak));
+    ord[t.to..b]
+        .iter()
+        .for_each(|o| ny.extend(norm(&o.text, sprak)));
     ny
 }
 
@@ -116,58 +134,66 @@ pub struct Sak {
     pub fasit: String,
     pub andre: Vec<String>,
     pub p: f32,
-    pub signaler: Vec<super::tvil::Signal>,
+    pub signaler: Vec<DoubtSignal>,
 }
 
-pub fn saker(ord: &[Ord], fasit: &str, sp: &[Sporsmal]) -> Vec<Sak> {
-    let (feil, _, _) = feilsteder(ord, fasit);
+pub fn saker(ord: &[HeardWord], fasit: &str, sp: &[DoubtGroup], sprak: Lang) -> Vec<Sak> {
+    let (feil, _, _) = feilsteder(ord, fasit, sprak);
     let sak = |q, poeng, a: usize, b: usize, maalet: Vec<String>, andre, signaler| Sak {
         p: ord[a..b].iter().map(|o| o.p).fold(1.0, f32::min),
         signaler,
         sporsmal: q,
         merke: q.map(|n: usize| {
-            let t = &sp[n].steder[0];
-            (ord.get(t.fra).map_or(0, |o| o.start_ms), t.tekst.clone())
+            let t = &sp[n].places[0];
+            (ord.get(t.from).map_or(0, |o| o.start_ms), t.text.clone())
         }),
         poeng,
         fra: a,
         til: b,
         start_ms: ord[a.saturating_sub(1)].start_ms,
-        slutt_ms: ord[b.min(ord.len() - 1)].slutt_ms,
-        for_: super::tvil::sett_sammen(&ord[a.saturating_sub(8)..a]),
-        etter: super::tvil::sett_sammen(&ord[b..(b + 6).min(ord.len())]),
-        hoved: norm(&super::tvil::sett_sammen(&ord[a..b])).join(" "),
+        slutt_ms: ord[b.min(ord.len() - 1)].end_ms,
+        for_: join(&ord[a.saturating_sub(8)..a]),
+        etter: join(&ord[b..(b + 6).min(ord.len())]),
+        hoved: norm(&join(&ord[a..b]), sprak).join(" "),
         fasit: maalet.join(" "),
         andre,
     };
     let mut ut = Vec::new();
     let mut truffet = vec![false; feil.len()];
     for (n, q) in sp.iter().enumerate() {
-        for t in &q.steder {
+        for t in &q.places {
             let mut her = Vec::new();
             for (i, f) in feil.iter().enumerate().filter(|(_, f)| treffer(t, f)) {
                 truffet[i] = true;
                 her.push(f);
             }
-            let (a, b, maalet) = omraade(ord, t, &her);
+            let (a, b, maalet) = omraade(ord, t, &her, sprak);
             let andre = q
-                .alternativer
+                .options
                 .iter()
-                .map(|x| med_forslag(ord, t, (a, b), &x.tekst).join(" "))
+                .map(|x| med_forslag(ord, t, (a, b), &x.text, sprak).join(" "))
                 .collect();
             ut.push(sak(
                 Some(n),
-                q.poeng,
+                q.score,
                 a,
                 b,
                 maalet,
                 andre,
-                t.signaler.clone(),
+                t.signals.clone(),
             ));
         }
     }
     for (f, _) in feil.iter().zip(&truffet).filter(|(_, t)| !**t) {
-        ut.push(sak(None, 0.0, f.fra, f.til, norm(&f.fasit), vec![], vec![]));
+        ut.push(sak(
+            None,
+            0.0,
+            f.fra,
+            f.til,
+            norm(&f.fasit, sprak),
+            vec![],
+            vec![],
+        ));
     }
     ut
 }
@@ -188,25 +214,32 @@ pub struct Resultat {
     pub ordfeil_etter_skriv_selv: usize,
 }
 
-pub fn maal(ord: &[Ord], fasit: &str, sp: &[Sporsmal], maks: usize, grense: f32) -> Resultat {
-    let (feil, ordfeil, _) = feilsteder(ord, fasit);
-    let alle: Vec<&Tvil> = sp.iter().flat_map(|q| &q.steder).collect();
+pub fn maal(
+    ord: &[HeardWord],
+    fasit: &str,
+    sp: &[DoubtGroup],
+    maks: usize,
+    grense: f32,
+    sprak: Lang,
+) -> Resultat {
+    let (feil, ordfeil, _) = feilsteder(ord, fasit, sprak);
+    let alle: Vec<&Doubt> = sp.iter().flat_map(|q| &q.places).collect();
     let fanget = feil
         .iter()
         .filter(|f| alle.iter().any(|t| treffer(t, f)))
         .count();
     // Under grensa blir stedet bare markert i teksten. Lista er sortert etter poeng.
-    let over = sp.iter().take_while(|q| q.poeng >= grense).count();
+    let over = sp.iter().take_while(|q| q.score >= grense).count();
     let stilt = &sp[..over.min(maks)];
     let mut om_feil = 0;
     let mut riktige = 0;
     let mut med_valg = ord.to_vec();
     let mut skriv = 0;
     for q in stilt {
-        let truffet = q.steder.iter().any(|t| feil.iter().any(|f| treffer(t, f)));
+        let truffet = q.places.iter().any(|t| feil.iter().any(|f| treffer(t, f)));
         om_feil += usize::from(truffet);
         let mut fant = false;
-        for t in &q.steder {
+        for t in &q.places {
             // Hvert forslag prøves på plass i teksten. Det er riktig bare hvis feilene der
             // forsvinner helt; en bruker som hører lydbiten ville da valgt det.
             let her: Vec<&Feilsted> = feil.iter().filter(|f| treffer(t, f)).collect();
@@ -214,17 +247,17 @@ pub fn maal(ord: &[Ord], fasit: &str, sp: &[Sporsmal], maks: usize, grense: f32)
                 continue;
             }
             skriv += her.iter().map(|f| f.ordfeil).sum::<usize>();
-            let (a, b, maalet) = omraade(ord, t, &her);
-            for alt in &q.alternativer {
-                if med_forslag(ord, t, (a, b), &alt.tekst) == maalet {
+            let (a, b, maalet) = omraade(ord, t, &her, sprak);
+            for alt in &q.options {
+                if med_forslag(ord, t, (a, b), &alt.text, sprak) == maalet {
                     fant = true;
-                    for o in &mut med_valg[t.fra..t.til] {
-                        o.tekst.clear();
+                    for o in &mut med_valg[t.from..t.to] {
+                        o.text.clear();
                     }
-                    if t.fra < t.til {
-                        med_valg[t.fra].tekst = alt.tekst.clone();
-                    } else if t.fra < ord.len() {
-                        med_valg[t.fra].tekst = format!("{} {}", alt.tekst, med_valg[t.fra].tekst);
+                    if t.from < t.to {
+                        med_valg[t.from].text = alt.text.clone();
+                    } else if t.from < ord.len() {
+                        med_valg[t.from].text = format!("{} {}", alt.text, med_valg[t.from].text);
                     }
                     break;
                 }
@@ -232,10 +265,10 @@ pub fn maal(ord: &[Ord], fasit: &str, sp: &[Sporsmal], maks: usize, grense: f32)
         }
         riktige += usize::from(fant);
     }
-    let etter = feilsteder(&med_valg, fasit).1;
+    let etter = feilsteder(&med_valg, fasit, sprak).1;
     let mut merket = vec![false; ord.len()];
     for t in &alle {
-        merket[t.fra..t.til].fill(true);
+        merket[t.from..t.to].fill(true);
     }
     Resultat {
         feilsteder: feil.len(),
@@ -254,30 +287,40 @@ pub fn maal(ord: &[Ord], fasit: &str, sp: &[Sporsmal], maks: usize, grense: f32)
 
 #[cfg(test)]
 mod tests {
-    use super::super::tvil::{finn, samle};
     use super::*;
-    fn o(s: &str) -> Vec<Ord> {
-        s.split(' ').map(|w| Ord::ny(w, 0, 1, 0.95)).collect()
+    use sundayedit_lib::services::doubt::signals::{find, group};
+    const NO: Lang = Lang::No;
+    fn o(s: &str) -> Vec<HeardWord> {
+        s.split(' ')
+            .map(|w| HeardWord::new(w, 0, 1, 0.95))
+            .collect()
     }
     #[test]
     fn riktig_svar_fjerner_feilen() {
         let h = o("i dag skal Skar snakke her");
-        let q = samle(finn(&h, &o("i dag skal Oscar snakke her"), &[]));
-        let r = maal(&h, "I dag skal Oscar snakke her.", &q, 15, 0.4);
+        let q = group(find(&h, &o("i dag skal Oscar snakke her"), &[], NO));
+        let r = maal(&h, "I dag skal Oscar snakke her.", &q, 15, 0.4, NO);
         assert_eq!((r.feilsteder, r.fanget, r.sporsmal_om_feil), (1, 1, 1));
         assert_eq!((r.ordfeil_for, r.ordfeil_etter), (1, 0));
     }
     #[test]
     fn unodig_sporsmaal_teller_mot() {
         let h = o("i dag skal Oscar snakke her");
-        let q = samle(finn(&h, &o("i dag skal Skar snakke her"), &[]));
-        let r = maal(&h, "I dag skal Oscar snakke her.", &q, 15, 0.4);
+        let q = group(find(&h, &o("i dag skal Skar snakke her"), &[], NO));
+        let r = maal(&h, "I dag skal Oscar snakke her.", &q, 15, 0.4, NO);
         assert_eq!((r.sporsmal, r.sporsmal_om_feil, r.ordfeil_etter), (1, 0, 0));
     }
     #[test]
     fn feil_ingen_modell_oppdaget_blir_ikke_talt_som_fanget() {
         let h = o("vi sang en salme");
-        let r = maal(&h, "vi sang en salve", &samle(finn(&h, &h, &[])), 15, 0.4);
+        let r = maal(
+            &h,
+            "vi sang en salve",
+            &group(find(&h, &h, &[], NO)),
+            15,
+            0.4,
+            NO,
+        );
         assert_eq!((r.feilsteder, r.fanget), (1, 0));
     }
 }

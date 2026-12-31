@@ -2,63 +2,33 @@
 //!
 //!   bevis lytt   <lydfil> <no|en> <utmappe> [ordliste.txt]
 //!   bevis rettark <utmappe> <navn>        (HTML-ark der fasiten rettes for hånd)
-//!   bevis maal   <utmappe> <fasit.txt> [--ordliste fil] [--tema "..."] [--modell fil.gguf]
+//!   bevis maal   <utmappe> <fasit.txt> [--ordliste fil]
 //!
 //! Alt skjer lokalt. Modellene leses fra BEVIS_MODELLER.
 
-mod hvisk;
 mod maal;
-mod nemo;
-mod ordliste;
-mod sprak;
-mod tekst;
-mod tvil;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Instant;
 
-use nemo::{Nemo, Res};
+use serde::Deserialize;
 use serde_json::json;
-use sundayedit_lib::services::asr::{
-    AsrOptions, AsrProvider, local::LocalWhisperProvider, model::WhisperModel,
-};
-use tekst::Ord;
+use sundayedit_lib::services::asr::{AsrOptions, first, packs, second::SecondListener};
+use sundayedit_lib::services::doubt::{HeardWord, join, signals, text::Lang};
+use sundayedit_lib::services::voices;
 
-fn hjem() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default())
-        .join("Library/Application Support/app.sundayedit")
-}
+type Res<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn modeller() -> PathBuf {
-    std::env::var("BEVIS_MODELLER").map_or_else(|_| hjem().join("fase2"), PathBuf::from)
-}
-
-fn whisper(modell: PathBuf, wav: &Path, sprak: &str, ordliste: &[String]) -> Res<Vec<Ord>> {
-    let p = LocalWhisperProvider {
-        model: WhisperModel::LargeV3Turbo,
-        model_path: modell,
-    };
-    let valg = AsrOptions {
-        language: sprak.into(),
-        priming_terms: ordliste.to_vec(),
-        ..Default::default()
-    };
-    let t = p
-        .transcribe(
-            wav,
-            &valg,
-            Arc::new(|_| {}),
-            Arc::new(AtomicBool::new(false)),
-        )
-        .map_err(|e| format!("{e:?}"))?;
-    Ok(t.segments
-        .into_iter()
-        .flat_map(|s| s.words)
-        .filter(|w| !w.text.trim().is_empty())
-        .map(|w| Ord::ny(w.text.trim(), w.start_ms, w.end_ms, w.confidence / 100.0))
-        .collect())
+    std::env::var("BEVIS_MODELLER").map_or_else(
+        |_| {
+            PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                .join("Library/Application Support/app.sundayedit/models")
+        },
+        PathBuf::from,
+    )
 }
 
 fn les_liste(p: Option<&String>) -> Res<Vec<String>> {
@@ -95,12 +65,11 @@ fn lytt(a: &[String]) -> Res<()> {
         .collect::<Result<_, _>>()?;
     let sek = pcm.len() as f64 / 16000.0;
     let m = modeller();
-    let turbo = hjem().join("models/ggml-large-v3-turbo.bin");
     let mut tider = serde_json::Map::new();
     // BEVIS_BARE=forste kjører bare den ene lytteren om igjen.
     let bare = std::env::var("BEVIS_BARE").unwrap_or_default();
     let med = |navn: &str| bare.is_empty() || bare == navn;
-    let mut lagre = |navn: &str, t: Instant, ord: &[Ord]| -> Res<()> {
+    let mut lagre = |navn: &str, t: Instant, ord: &[HeardWord]| -> Res<()> {
         let s = t.elapsed().as_secs_f64();
         println!("{navn:<10} {s:6.1} s   {} ord", ord.len());
         tider.insert(navn.into(), json!(s));
@@ -108,35 +77,57 @@ fn lytt(a: &[String]) -> Res<()> {
             ut.join(format!("{navn}.json")),
             serde_json::to_string_pretty(ord)?,
         )?;
-        std::fs::write(ut.join(format!("{navn}.txt")), tvil::sett_sammen(ord))?;
+        std::fs::write(ut.join(format!("{navn}.txt")), join(ord))?;
         Ok(())
     };
     println!("opptak     {sek:6.1} s");
-    if med("dagens") {
-        let t = Instant::now();
-        lagre("dagens", t, &whisper(turbo.clone(), &wav, sprak, &[])?)?;
-    }
+    let stopp = Arc::new(AtomicBool::new(false));
     if med("forste") {
         let t = Instant::now();
-        let nb = if sprak == "no" {
-            m.join("nb-whisper/ggml-model-q5_0.bin")
-        } else {
-            turbo
+        let valg = AsrOptions {
+            language: sprak.clone(),
+            priming_terms: ordliste.clone(),
+            ..Default::default()
         };
-        lagre("forste", t, &hvisk::lytt(&nb, &pcm, sprak, &ordliste)?)?;
+        let ord = first::listen(
+            &packs::whisper_model(&m, sprak),
+            &pcm,
+            &valg,
+            &|_| {},
+            &stopp,
+        )?;
+        lagre("forste", t, &ord)?;
+    }
+    if med("talere") {
+        let t = Instant::now();
+        let turer = voices::find_turns(
+            &packs::segmentation_model(&m),
+            &packs::voice_model(&m),
+            &pcm,
+            None,
+            &|_| {},
+            &stopp,
+        )?;
+        println!(
+            "talere     {:6.1} s   {} turer",
+            t.elapsed().as_secs_f64(),
+            turer.len()
+        );
+        std::fs::write(
+            ut.join("talere.json"),
+            serde_json::to_string_pretty(&turer)?,
+        )?;
     }
     if !med("andre") {
         return Ok(());
     }
-    let env = ort::init().with_telemetry(false).build()?;
     let t = Instant::now();
-    let pia = m.join("pianissimo");
     let mut n = if sprak == "no" {
-        Nemo::pianissimo(&env, &pia, &ordliste)?
+        SecondListener::pianissimo(&packs::pianissimo_dir(&m), &ordliste)?
     } else {
-        Nemo::parakeet(&env, &pia.join("nemo128.onnx"), &m.join("parakeet/modell"))?
+        SecondListener::parakeet(&packs::mel_model(&m), &packs::parakeet_dir(&m))?
     };
-    let ord = n.lytt(&pcm)?;
+    let ord = n.listen(&pcm, &|_| {}, &stopp)?;
     lagre("andre", t, &ord)?;
     std::fs::write(
         ut.join("tider.json"),
@@ -147,73 +138,69 @@ fn lytt(a: &[String]) -> Res<()> {
     Ok(())
 }
 
-fn les(p: PathBuf) -> Res<Vec<Ord>> {
-    Ok(serde_json::from_str(&std::fs::read_to_string(p)?)?)
+/// Leser også filene fra fase 2, som har norske nøkler.
+#[derive(Deserialize)]
+struct Lagret {
+    #[serde(alias = "tekst")]
+    text: String,
+    start_ms: i64,
+    #[serde(alias = "slutt_ms")]
+    end_ms: i64,
+    p: f32,
+}
+
+fn les(p: PathBuf) -> Res<Vec<HeardWord>> {
+    let ord: Vec<Lagret> = serde_json::from_str(&std::fs::read_to_string(p)?)?;
+    Ok(ord
+        .into_iter()
+        .map(|o| HeardWord::new(o.text, o.start_ms, o.end_ms, o.p))
+        .collect())
 }
 
 fn maal_opptak(a: &[String]) -> Res<()> {
     let [mappe, fasit, ..] = a else {
-        return Err(
-            "bruk: bevis maal <utmappe> <fasit.txt> [--ordliste fil] [--tema t] [--modell gguf]"
-                .into(),
-        );
+        return Err("bruk: bevis maal <utmappe> <fasit.txt> [--ordliste fil]".into());
     };
     let flagg = |n: &str| a.iter().position(|x| x == n).and_then(|i| a.get(i + 1));
     let mappe = Path::new(mappe);
     let tider = std::fs::read_to_string(mappe.join("tider.json"))?;
     let tider: serde_json::Value = serde_json::from_str(&tider)?;
-    tekst::sett_engelsk(tider["sprak"] == "en");
+    let sprak = Lang::from_code(tider["sprak"].as_str().unwrap_or("no"));
     let fasit = std::fs::read_to_string(fasit)?;
     let ordliste = les_liste(flagg("--ordliste"))?;
-    let dagens = les(mappe.join("dagens.json"))?;
+    let mut hoved = les(mappe.join("forste.json"))?;
     let andre = les(mappe.join("andre.json"))?;
-    let forste = mappe.join("forste.json");
-    let mut hoved = if forste.exists() {
-        les(forste)?
-    } else {
-        dagens.clone()
-    };
-    let mut nr2 = andre.clone();
+    let mut nr2 = andre;
     if flagg("--hoved").is_some_and(|x| x == "andre") {
         std::mem::swap(&mut hoved, &mut nr2);
     }
-    let wer = |o: &[Ord]| {
-        let (_, f, n) = maal::feilsteder(o, &fasit);
+    let wer = |o: &[HeardWord]| {
+        let (_, f, n) = maal::feilsteder(o, &fasit, sprak);
         json!({"ordfeil": f, "ord": n, "prosent": (1000.0 * f as f64 / n.max(1) as f64).round() / 10.0})
     };
-    let mut sp = tvil::samle(tvil::finn(&hoved, &nr2, &ordliste));
-    let mut sek = 0.0;
-    if let Some(m) = flagg("--modell") {
-        let t = Instant::now();
-        let tjener = sprak::Tjener::start(
-            &modeller().join("llama/ut/llama-b13841/llama-server"),
-            Path::new(m),
-        )?;
-        tjener.vurder(&hoved, flagg("--tema").map_or("", |s| s), &mut sp)?;
-        sek = t.elapsed().as_secs_f64();
-    }
+    let sp = signals::group(signals::find(&hoved, &nr2, &ordliste, sprak));
     if let Some(ut) = flagg("--saker") {
         std::fs::write(
             ut,
-            serde_json::to_string_pretty(&maal::saker(&hoved, &fasit, &sp))?,
+            serde_json::to_string_pretty(&maal::saker(&hoved, &fasit, &sp, sprak))?,
         )?;
     }
     let grense: f32 = flagg("--grense").map_or(Ok(0.4), |g| g.parse())?;
-    let r = maal::maal(&hoved, &fasit, &sp, 15, grense);
+    let r = maal::maal(&hoved, &fasit, &sp, 15, grense, sprak);
     let vis: Vec<_> = sp
         .iter()
         .take(r.sporsmal)
         .map(|q| {
-            json!({"star": q.steder[0].tekst, "steder": q.steder.len(), "poeng": q.poeng,
-                "tid_ms": hoved.get(q.steder[0].fra).map(|o| o.start_ms),
-                "signaler": q.steder[0].signaler, "valg": q.alternativer})
+            json!({"star": q.places[0].text, "steder": q.places.len(), "poeng": q.score,
+                "tid_ms": hoved.get(q.places[0].from).map(|o| o.start_ms),
+                "signaler": q.places[0].signals, "valg": q.options})
         })
         .collect();
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "dagens": wer(&dagens), "hoved": wer(&hoved), "andre": wer(&nr2),
-            "maal": r, "sprakmodell_sek": sek, "sporsmal": vis,
+            "hoved": wer(&hoved), "andre": wer(&nr2),
+            "maal": r, "sporsmal": vis,
         }))?
     );
     Ok(())
@@ -226,17 +213,12 @@ fn rettark(a: &[String]) -> Res<()> {
         return Err("bruk: bevis rettark <utmappe> <navn>".into());
     };
     let mappe = Path::new(mappe);
-    let f = mappe.join("forste.json");
-    let ord = les(if f.exists() {
-        f
-    } else {
-        mappe.join("dagens.json")
-    })?;
-    let mut biter: Vec<&[Ord]> = Vec::new();
+    let ord = les(mappe.join("forste.json"))?;
+    let mut biter: Vec<&[HeardWord]> = Vec::new();
     let mut fra = 0;
     for i in 0..ord.len() {
         let n = i + 1 - fra;
-        let slutt = ord[i].tekst.ends_with(['.', '?', '!']);
+        let slutt = ord[i].text.ends_with(['.', '?', '!']);
         if (slutt && n >= 6) || n >= 28 || i + 1 == ord.len() {
             biter.push(&ord[fra..=i]);
             fra = i + 1;
@@ -248,8 +230,8 @@ fn rettark(a: &[String]) -> Res<()> {
         .map(|(i, b)| {
             let til = biter
                 .get(i + 1)
-                .map_or(b[b.len() - 1].slutt_ms + 600, |n| n[0].start_ms);
-            json!({"a": b[0].start_ms, "b": til, "t": tvil::sett_sammen(b)})
+                .map_or(b[b.len() - 1].end_ms + 600, |n| n[0].start_ms);
+            json!({"a": b[0].start_ms, "b": til, "t": join(b)})
         })
         .collect();
     let html = include_str!("rettark.html")

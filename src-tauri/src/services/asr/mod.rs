@@ -14,11 +14,19 @@
 
 pub mod calibration;
 pub mod captionize;
+pub mod chunks;
 pub mod cloud;
 pub mod confidence;
 pub mod download;
+#[cfg(feature = "whisper")]
+pub mod first;
 pub mod local;
 pub mod model;
+pub mod packs;
+#[cfg(onnx)]
+pub mod phrase_boost;
+#[cfg(onnx)]
+pub mod second;
 
 use std::path::Path;
 

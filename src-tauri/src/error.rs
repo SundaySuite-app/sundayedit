@@ -50,6 +50,10 @@ pub enum AppError {
     )]
     SchemaTooNew { file_version: i64, supported: i64 },
 
+    /// The user stopped a long-running job. Not a failure; the renderer shows nothing.
+    #[error("cancelled")]
+    Cancelled,
+
     #[error("internal: {0}")]
     Internal(String),
 }
@@ -67,6 +71,7 @@ impl AppError {
             AppError::Network(_) => "network",
             AppError::VideoMissing(_) => "video_missing",
             AppError::SchemaTooNew { .. } => "schema_too_new",
+            AppError::Cancelled => "cancelled",
             AppError::Internal(_) => "internal",
         }
     }

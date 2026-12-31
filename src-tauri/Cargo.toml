@@ -62,9 +62,9 @@ tauri-plugin-dialog = "2.7.1"
 # macOS and CPU-only inference is far too slow for the product promise),
 # Intel macOS + others CPU.
 
-# Andre lytter (Pianissimo / Parakeet) gjennom ONNX Runtime. Bare med `bevis`.
-ort = { version = "=2.0.0-rc.15", optional = true }
-ndarray = { version = "0.17", optional = true }
+# One model pack (Parakeet) ships as a .tar.bz2; the app unpacks it itself.
+bzip2 = "0.6"
+tar = { version = "0.4", default-features = false }
 
 # HTTP client. Used by the Whisper model downloader (Phase 2.1/9.2) — which
 # must ship in the default build, since a fresh install has to fetch a model
@@ -94,13 +94,15 @@ tempfile = "3"
 [features]
 default = []
 # Enable real on-device transcription. `cargo build --features whisper`.
-whisper = ["dep:whisper-rs"]
+# Also pulls in ONNX Runtime for the second listener and speaker separation,
+# except on Intel Macs, where no prebuilt runtime exists (build.rs sets the
+# `onnx` cfg only where it does). There the app runs with one listener.
+whisper = ["dep:whisper-rs", "dep:ort"]
 # Enable real Claude API calls (AI polish). `cargo build --features llm`.
 # (reqwest itself is always built — the model downloader needs it.)
 llm = []
-# Fase 2-beviset: `cargo run --release --example bevis --features bevis`.
-# Holder ONNX Runtime unna den vanlige appen til beviset er godkjent.
-bevis = ["whisper", "dep:ort", "dep:ndarray"]
+# The measuring program: `cargo run --release --example bevis --features bevis`.
+bevis = ["whisper"]
 # Enable speaker diarization via the `sundayedit-diarize` sidecar (Phase 4.2).
 # No extra crate — just shells out — but gated so the default build stubs it.
 diarize = []
@@ -116,6 +118,10 @@ diarize = []
 # (baseline pinned in cmake/ggml-ci-portable.cmake for release builds).
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 whisper-rs = { version = "0.16", optional = true, features = ["metal"] }
+
+# Second listener + speaker separation. No prebuilt ONNX Runtime for Intel Macs.
+[target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
+ort = { version = "=2.0.0-rc.15", optional = true }
 
 # CPU-only on Intel macOS…
 [target.'cfg(all(target_os = "macos", not(target_arch = "aarch64")))'.dependencies]
