@@ -17,6 +17,10 @@ use sundayedit_lib::services::video;
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs models and a recording"]
 async fn from_recording_to_questions_with_a_pause_on_the_way() {
+    // Shows why a recording failed; the user only gets a code.
+    tracing_subscriber::fmt()
+        .with_env_filter("warn,ort=error")
+        .init();
     let env = |n: &str| std::env::var(n).unwrap_or_else(|_| panic!("set {n}"));
     let source = env("SE_RECORDING");
     let dir = tempfile::tempdir().unwrap();

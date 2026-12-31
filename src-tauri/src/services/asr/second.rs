@@ -152,20 +152,18 @@ impl SecondListener {
             "length" => Tensor::from_array(([1usize], vec![len]))?,
         ])?;
         let t = e["encoded_lengths"].try_extract_tensor::<i64>()?.1[0] as usize;
-        if let Some(prompt) = &mut self.nynorsk {
-            let (sh, s) = e["encoder_states"].try_extract_tensor::<f32>()?;
-            let sh: Vec<usize> = sh.iter().map(|&x| x as usize).collect();
-            let o = prompt.run(ort::inputs![
-                "encoder_states" => Tensor::from_array((sh, s.to_vec()))?,
-                "prompt_index" => Tensor::from_array(((), vec![NYNORSK]))?,
-            ])?;
-            // One row per time step already.
-            let (sh, d) = o["outputs"].try_extract_tensor::<f32>()?;
-            let (time, dim) = (sh[1] as usize, sh[2] as usize);
-            let t = t.min(time);
-            return Ok((d[..dim * t].to_vec(), dim, t));
-        }
-        let (sh, d) = e["outputs"].try_extract_tensor::<f32>()?;
+        let with_prompt = match &mut self.nynorsk {
+            Some(prompt) => {
+                let (sh, s) = e["encoder_states"].try_extract_tensor::<f32>()?;
+                let sh: Vec<usize> = sh.iter().map(|&x| x as usize).collect();
+                Some(prompt.run(ort::inputs![
+                    "encoder_states" => Tensor::from_array((sh, s.to_vec()))?,
+                    "prompt_index" => Tensor::from_array(((), vec![NYNORSK]))?,
+                ])?)
+            }
+            None => None,
+        };
+        let (sh, d) = with_prompt.as_ref().unwrap_or(&e)["outputs"].try_extract_tensor::<f32>()?;
         let (dim, time) = (sh[1] as usize, sh[2] as usize);
         let t = t.min(time);
         let mut out = vec![0.0; dim * t];
