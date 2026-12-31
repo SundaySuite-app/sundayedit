@@ -1,96 +1,74 @@
-//! AI translation Tauri commands — Phase 7.1.
-//!
-//!   - `translate_supported_languages` — the curated target-language list.
-//!   - `translate_estimate` — pure cost/scope preview, no network.
-//!   - `translate_captions` — async. Returns a translated caption track +
-//!     length warnings WITHOUT mutating the project; the caller decides
-//!     whether to replace the track.
+//! Translation.
 
-use crate::commands::polish::PolishEstimate;
-use crate::error::AppResult;
-use crate::model::Project;
-use crate::services::llm::translate::{
-    self, TranslationLanguage, TranslationResult, build_translate_system_prompt,
-    build_translate_user_prompt, estimate_output_tokens, supported_languages,
-};
-use crate::services::llm::{self, ClaudeModel, LlmConfig, estimate_cost_usd, rough_token_count};
+use serde::Serialize;
+use tauri::{Emitter, State, Window};
+use ts_rs::TS;
 
-fn now_ms() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+use super::App;
+use crate::error::{AppError, AppResult};
+use crate::model::{Project, TranslatedLine};
+use crate::services::asr::packs::{self, ModelPack};
+use crate::services::llm::{Server, server_path};
+use crate::services::{translate, wordlists};
+
+/// Sent as the lines get done, so the user can read along.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export, export_to = "../../src/lib/bindings/TranslatedBatch.ts")]
+pub struct TranslatedBatch {
+    pub project_id: String,
+    pub language: String,
+    pub lines: Vec<TranslatedLine>,
 }
 
+/// Translate all lines, or the ones in `caption_ids`. The lines arrive as «translated» events.
 #[tauri::command]
-pub fn translate_supported_languages() -> AppResult<Vec<TranslationLanguage>> {
-    Ok(supported_languages())
-}
-
-#[tauri::command]
-pub fn translate_estimate(
+pub async fn translate_project(
+    window: Window,
+    app: State<'_, App>,
     project: Project,
-    target_language: String,
-    model: ClaudeModel,
-) -> AppResult<PolishEstimate> {
-    let system = build_translate_system_prompt(&target_language, &project.glossary);
-    let user = build_translate_user_prompt(&project);
-    let input = rough_token_count(&system) + rough_token_count(&user);
-    let output = estimate_output_tokens(&project);
-
-    let caption_count = project
-        .captions
-        .iter()
-        .filter(|c| !c.words.is_empty())
-        .count();
-    Ok(PolishEstimate {
-        caption_count,
-        estimated_input_tokens: input,
-        estimated_output_tokens: output,
-        estimated_cost_usd: estimate_cost_usd(model, input, output),
-        model_id: model.id().to_string(),
-    })
-}
-
-/// Translate the caption track. Returns the translated captions + warnings;
-/// does not mutate the project.
-#[tauri::command]
-pub async fn translate_captions(
-    project: Project,
-    target_language: String,
-    model: ClaudeModel,
-    api_key: Option<String>,
-) -> AppResult<TranslationResult> {
-    let has_captions = project.captions.iter().any(|c| !c.words.is_empty());
-    if !has_captions {
-        return Ok(TranslationResult {
-            target_language,
-            captions: project.captions,
-            warnings: vec![],
-        });
+    language: String,
+    caption_ids: Option<Vec<String>>,
+) -> AppResult<()> {
+    if !ModelPack::Translation.is_installed(&app.models) {
+        return Err(AppError::ModelsMissing);
     }
-
-    let system = build_translate_system_prompt(&target_language, &project.glossary);
-    let user = build_translate_user_prompt(&project);
-    let max_tokens = estimate_output_tokens(&project).clamp(256, 8192) as u32;
-
-    let key = crate::services::secrets::resolve(
-        api_key,
-        crate::services::secrets::SecretProvider::Anthropic,
-        "ANTHROPIC_API_KEY",
-    );
-    let config = LlmConfig {
-        model,
-        api_key: key,
-    };
-
-    let response = llm::complete(&config, &system, &user, max_tokens).await?;
-    let parsed = translate::parse_translation_response(&response)?;
-    Ok(translate::translate_to_captions(
+    let program = server_path(app.resources.as_deref())
+        .ok_or_else(|| AppError::Internal("the translation program is missing".into()))?;
+    let (_one, cancel) = app.translation.start().await;
+    // One big model in memory at a time.
+    let _hold = app.queue.hold().await;
+    let mut names = match &project.word_list_id {
+        Some(l) => app.queue.library.terms(l).await?,
+        None => vec![],
+    }
+    .into_iter()
+    .map(|t| t.term)
+    .take(40)
+    .collect::<Vec<_>>();
+    names.extend(wordlists::names_in(
+        project.context_description.as_deref().unwrap_or_default(),
+    ));
+    let server = Server::start(&program, &packs::translation_model(&app.models)).await?;
+    translate::translate(
+        &server,
         &project,
-        &parsed,
-        &target_language,
-        now_ms(),
-    ))
+        &language,
+        caption_ids.as_deref(),
+        &names,
+        &cancel,
+        |lines| {
+            let batch = TranslatedBatch {
+                project_id: project.id.clone(),
+                language: language.clone(),
+                lines,
+            };
+            let _ = window.emit("translated", batch);
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn cancel_translation(app: State<'_, App>) {
+    app.translation.stop();
 }

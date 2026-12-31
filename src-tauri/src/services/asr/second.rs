@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use ort::session::Session;
 use ort::value::Tensor;
 
-use super::chunks::{SAMPLE_RATE, quiet_cuts};
+use super::chunks::{Heard, SAMPLE_RATE, quiet_cuts};
 use super::phrase_boost::{Boost, Tokenizer};
 use crate::error::{AppError, AppResult};
 use crate::services::doubt::HeardWord;
@@ -19,6 +19,9 @@ use crate::services::onnx::open;
 /// One step out of the encoder: a 10 ms window × 8.
 const STEP_MS: f64 = 80.0;
 const MAX_PER_STEP: usize = 10;
+
+/// Pianissimo's number for «write Nynorsk».
+const NYNORSK: i64 = 104;
 
 enum Decoder {
     /// Decoder and joiner in one file (Pianissimo).
@@ -30,6 +33,8 @@ enum Decoder {
 pub struct SecondListener {
     mel: Session,
     encoder: Session,
+    /// Turns the encoder's Bokmål into Nynorsk.
+    nynorsk: Option<Session>,
     decoder: Decoder,
     vocab: Vec<String>,
     blank: usize,
@@ -42,20 +47,24 @@ struct State {
 }
 
 impl SecondListener {
-    pub fn pianissimo(dir: &Path, word_list: &[String]) -> AppResult<Self> {
+    pub fn pianissimo(dir: &Path, nynorsk: bool, word_list: &[String]) -> AppResult<Self> {
         let boost = if word_list.is_empty() {
             None
         } else {
             let tok = Tokenizer::read(&dir.join("tokenizer.model"))?;
             Some(Boost::new(word_list, &tok))
         };
-        Self::new(
+        let mut listener = Self::new(
             open(&dir.join("nemo128.onnx"))?,
             open(&dir.join("encoder-model.int8.onnx"))?,
             Decoder::Joined(open(&dir.join("decoder_joint-model.int8.onnx"))?),
             &dir.join("vocab.txt"),
             boost,
-        )
+        )?;
+        if nynorsk {
+            listener.nynorsk = Some(open(&dir.join("prompt.onnx"))?);
+        }
+        Ok(listener)
     }
 
     pub fn parakeet(mel: &Path, dir: &Path) -> AppResult<Self> {
@@ -91,6 +100,7 @@ impl SecondListener {
         Ok(Self {
             mel,
             encoder,
+            nynorsk: None,
             decoder,
             vocab,
             blank,
@@ -98,15 +108,21 @@ impl SecondListener {
         })
     }
 
-    /// Transcribe 16 kHz mono `pcm`. `progress` gets 0..1 after each piece.
+    /// Transcribe 16 kHz mono `pcm`, going on from `heard`. `after_piece` gets how far it has
+    /// come (0..1) and everything heard.
     pub fn listen(
         &mut self,
         pcm: &[f32],
-        progress: &dyn Fn(f32),
+        mut heard: Heard,
+        pieces: Option<usize>,
+        after_piece: &dyn Fn(f32, &Heard),
         cancel: &AtomicBool,
     ) -> AppResult<Vec<HeardWord>> {
-        let mut out = Vec::new();
-        for (a, b) in quiet_cuts(pcm, 30.0, 7.5) {
+        for (a, b) in quiet_cuts(pcm, 30.0, 7.5)
+            .into_iter()
+            .take(pieces.unwrap_or(usize::MAX))
+            .skip(heard.pieces)
+        {
             if cancel.load(Ordering::Relaxed) {
                 return Err(AppError::Cancelled);
             }
@@ -114,10 +130,11 @@ impl SecondListener {
             let end = b as f64 * 1000.0 / SAMPLE_RATE as f64;
             let (enc, dim, t) = self.encode(&pcm[a..b])?;
             let tokens = self.decode(&enc, dim, t)?;
-            self.collect_words(&tokens, start, end, &mut out);
-            progress(b as f32 / pcm.len() as f32);
+            self.collect_words(&tokens, start, end, &mut heard.words);
+            heard.pieces += 1;
+            after_piece(b as f32 / pcm.len() as f32, &heard);
         }
-        Ok(out)
+        Ok(heard.words)
     }
 
     /// Returns (states, one row per time step; dimension; number of steps).
@@ -134,9 +151,23 @@ impl SecondListener {
             "audio_signal" => Tensor::from_array((sh, feat.to_vec()))?,
             "length" => Tensor::from_array(([1usize], vec![len]))?,
         ])?;
+        let t = e["encoded_lengths"].try_extract_tensor::<i64>()?.1[0] as usize;
+        if let Some(prompt) = &mut self.nynorsk {
+            let (sh, s) = e["encoder_states"].try_extract_tensor::<f32>()?;
+            let sh: Vec<usize> = sh.iter().map(|&x| x as usize).collect();
+            let o = prompt.run(ort::inputs![
+                "encoder_states" => Tensor::from_array((sh, s.to_vec()))?,
+                "prompt_index" => Tensor::from_array(((), vec![NYNORSK]))?,
+            ])?;
+            // One row per time step already.
+            let (sh, d) = o["outputs"].try_extract_tensor::<f32>()?;
+            let (time, dim) = (sh[1] as usize, sh[2] as usize);
+            let t = t.min(time);
+            return Ok((d[..dim * t].to_vec(), dim, t));
+        }
         let (sh, d) = e["outputs"].try_extract_tensor::<f32>()?;
         let (dim, time) = (sh[1] as usize, sh[2] as usize);
-        let t = (e["encoded_lengths"].try_extract_tensor::<i64>()?.1[0] as usize).min(time);
+        let t = t.min(time);
         let mut out = vec![0.0; dim * t];
         for i in 0..t {
             for k in 0..dim {

@@ -4,11 +4,21 @@
 //! then skipped up to 25 seconds of speech. Every listener here gets one short piece at a time
 //! instead, cut where it is quietest, so nothing can be skipped.
 
+use serde::{Deserialize, Serialize};
+
 use crate::services::doubt::HeardWord;
 
 pub const SAMPLE_RATE: usize = 16_000;
 /// Whisper hears 30 s at a time; a little less leaves room for its padding.
 pub const WHISPER_PIECE_S: f32 = 28.0;
+
+/// What a listener has heard so far. Saved after every piece, so a run that is cut off goes on
+/// where it stopped. The cuts depend only on the sound, so they are the same next time.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Heard {
+    pub pieces: usize,
+    pub words: Vec<HeardWord>,
+}
 
 /// Pieces of at most `max_s` seconds, cut at the quietest point in the last `search_s` seconds
 /// of each. The pieces cover the whole recording without gaps.

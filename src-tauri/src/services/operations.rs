@@ -18,6 +18,7 @@
 
 use crate::error::{AppError, AppResult};
 use crate::model::{Caption, Project, Word};
+use crate::services::questions::{share_time, tidy};
 
 // ── splitCaption ────────────────────────────────────────────────────────────
 
@@ -127,7 +128,6 @@ pub fn merge_captions(project: &Project, caption_ids: &[&str], now_ms: i64) -> A
                 .iter()
                 .all(|c| c.ai_generated),
         last_edited_at: now_ms,
-        track_id: None,
     };
 
     // Clone the project ONCE and edit its captions in place (see split_caption).
@@ -225,38 +225,96 @@ pub fn lock_word(
     Ok(next)
 }
 
-// ── acceptAlternate ─────────────────────────────────────────────────────────
+// ── setCaptionText ──────────────────────────────────────────────────────────
 
-/// Replace a word with one of its ASR alternates. Marks the word as
-/// `edited` so it loses its confidence highlight.
-pub fn accept_alternate(
+/// Replace a caption's text with what the user typed. Words that are unchanged at the start and
+/// the end keep their timing; the ones in between share the time that is left.
+pub fn set_caption_text(
     project: &Project,
     caption_id: &str,
-    word_index: usize,
-    alternate_index: usize,
+    text: &str,
+    now_ms: i64,
+) -> AppResult<Project> {
+    let typed: Vec<&str> = text.split_whitespace().collect();
+    if typed.is_empty() {
+        return Err(AppError::Validation(
+            "a caption cannot be empty — delete it instead".into(),
+        ));
+    }
+    let mut next = project.clone();
+    let cap = mutable_caption(&mut next, caption_id)?;
+    let old = std::mem::take(&mut cap.words);
+    let same = |(a, b): (&Word, &&str)| a.text == **b;
+    let head = old.iter().zip(&typed).take_while(|&x| same(x)).count();
+    let tail = old[head..]
+        .iter()
+        .rev()
+        .zip(typed[head..].iter().rev())
+        .take_while(|&x| same(x))
+        .count();
+    let mut middle: Vec<Word> = typed[head..typed.len() - tail]
+        .iter()
+        .map(|t| {
+            let mut w = Word::new(*t, 0, 1, 100.0);
+            w.edited = true;
+            w
+        })
+        .collect();
+    let start = head.checked_sub(1).map_or(cap.start_ms, |i| old[i].end_ms);
+    let end = if tail == 0 {
+        cap.end_ms
+    } else {
+        old[old.len() - tail].start_ms
+    };
+    let fits = end - start >= middle.len() as i64;
+    if fits {
+        share_time(&mut middle, start, end);
+    }
+    cap.words = old[..head].to_vec();
+    cap.words.extend(middle);
+    cap.words.extend_from_slice(&old[old.len() - tail..]);
+    if !fits {
+        if cap.end_ms - cap.start_ms < cap.words.len() as i64 {
+            return Err(AppError::Validation(
+                "too many words for this caption".into(),
+            ));
+        }
+        let (a, b) = (cap.start_ms, cap.end_ms);
+        share_time(&mut cap.words, a, b);
+    }
+    cap.last_edited_at = now_ms;
+    tidy(&mut next);
+    next.updated_at = now_ms;
+    next.validate().map_err(AppError::Invariant)?;
+    Ok(next)
+}
+
+/// Delete one caption.
+pub fn delete_caption(project: &Project, caption_id: &str, now_ms: i64) -> AppResult<Project> {
+    let (i, _) = find_caption(project, caption_id)?;
+    let mut next = project.clone();
+    next.captions.remove(i);
+    tidy(&mut next);
+    next.updated_at = now_ms;
+    Ok(next)
+}
+
+/// Say who speaks a caption. A name nobody has yet becomes a new speaker.
+pub fn set_speaker(
+    project: &Project,
+    caption_id: &str,
+    name: &str,
     now_ms: i64,
 ) -> AppResult<Project> {
     let mut next = project.clone();
+    let name = name.trim();
+    let id = if name.is_empty() {
+        None
+    } else {
+        Some(crate::services::diarize::speaker_named(&mut next, name))
+    };
     let cap = mutable_caption(&mut next, caption_id)?;
-    if word_index >= cap.words.len() {
-        return Err(AppError::Validation(format!(
-            "word index {} out of range",
-            word_index
-        )));
-    }
-    let w = &mut cap.words[word_index];
-    let alt = w.alternates.get(alternate_index).ok_or_else(|| {
-        AppError::Validation(format!(
-            "alternate index {} out of range ({} alternates)",
-            alternate_index,
-            w.alternates.len()
-        ))
-    })?;
-    let new_text = alt.text.clone();
-    let new_confidence = alt.confidence;
-    w.text = new_text;
-    w.confidence = new_confidence;
-    w.edited = true;
+    cap.speaker_id = id;
     cap.last_edited_at = now_ms;
     next.updated_at = now_ms;
     Ok(next)
@@ -463,7 +521,7 @@ fn mutable_caption<'a>(project: &'a mut Project, id: &str) -> AppResult<&'a mut 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AlternateRead, Style};
+    use crate::model::Style;
 
     fn word(text: &str, start: i64, end: i64, conf: f32) -> Word {
         Word::new(text, start, end, conf)
@@ -480,7 +538,6 @@ mod tests {
             notes: None,
             ai_generated: true,
             last_edited_at: 0,
-            track_id: None,
         }
     }
 
@@ -496,7 +553,7 @@ mod tests {
             video_fps: 30.0,
             audio_wav_path: None,
             language: "en".into(),
-            default_style: Style::broadcast_news(),
+            default_style: Style::default(),
             context_description: None,
             captions: vec![
                 caption(
@@ -522,16 +579,12 @@ mod tests {
                 ),
             ],
             speakers: vec![],
-            glossary: vec![],
-            clips: vec![],
-            talk_summary: None,
             export_config: crate::model::ExportConfig::default(),
-            project_meta: crate::model::ProjectMeta::default(),
             created_at: 0,
             updated_at: 0,
-            media: vec![],
-            tracks: vec![],
-            timeline_items: vec![],
+            questions: vec![],
+            translations: vec![],
+            word_list_id: None,
         }
     }
 
@@ -613,51 +666,11 @@ mod tests {
         next.validate().unwrap();
     }
 
-    // ── confidence tier ────────────────────────────────────────────────────
-    #[test]
-    fn confidence_tier_boundaries() {
-        assert_eq!(word("a", 0, 1, 100.0).confidence_tier(), 1);
-        assert_eq!(word("a", 0, 1, 85.0).confidence_tier(), 1);
-        assert_eq!(word("a", 0, 1, 84.9).confidence_tier(), 2);
-        assert_eq!(word("a", 0, 1, 70.0).confidence_tier(), 2);
-        assert_eq!(word("a", 0, 1, 69.9).confidence_tier(), 3);
-        assert_eq!(word("a", 0, 1, 50.0).confidence_tier(), 3);
-        assert_eq!(word("a", 0, 1, 49.9).confidence_tier(), 4);
-        assert_eq!(word("a", 0, 1, 0.0).confidence_tier(), 4);
-    }
-
-    #[test]
-    fn locked_word_is_tier_1_regardless_of_confidence() {
-        let mut w = word("a", 0, 1, 10.0);
-        assert_eq!(w.confidence_tier(), 4);
-        w.locked = true;
-        assert_eq!(w.confidence_tier(), 1);
-    }
-
-    #[test]
-    fn edited_word_is_tier_1_regardless_of_confidence() {
-        let mut w = word("a", 0, 1, 10.0);
-        assert_eq!(w.confidence_tier(), 4);
-        w.edited = true;
-        assert_eq!(w.confidence_tier(), 1);
-    }
-
     // ── Caption helpers ───────────────────────────────────────────────────
     #[test]
     fn text_derived_from_words() {
         let p = fixture();
         assert_eq!(p.captions[0].text(), "Hello there world again");
-    }
-
-    #[test]
-    fn uncertain_word_count_respects_locked_and_edited() {
-        let mut c = fixture().captions[0].clone();
-        // 95, 88, 60, 35 — at threshold 70, two are uncertain (60 and 35)
-        assert_eq!(c.uncertain_word_count(70.0), 2);
-        c.words[2].locked = true; // 60 → locked → not uncertain
-        assert_eq!(c.uncertain_word_count(70.0), 1);
-        c.words[3].edited = true; // 35 → edited → not uncertain
-        assert_eq!(c.uncertain_word_count(70.0), 0);
     }
 
     // ── split_caption ─────────────────────────────────────────────────────
@@ -792,37 +805,6 @@ mod tests {
         assert!(!r2.captions[0].words[3].locked);
     }
 
-    // ── accept_alternate ──────────────────────────────────────────────────
-    #[test]
-    fn accept_alternate_replaces_text_and_confidence() {
-        let mut p = fixture();
-        p.captions[0].words[3].alternates = vec![
-            AlternateRead {
-                text: "again,".into(),
-                confidence: 80.0,
-            },
-            AlternateRead {
-                text: "Egypt".into(),
-                confidence: 30.0,
-            },
-        ];
-        let r = accept_alternate(&p, "c1", 3, 0, 100).unwrap();
-        assert_eq!(r.captions[0].words[3].text, "again,");
-        assert_eq!(r.captions[0].words[3].confidence, 80.0);
-        assert!(r.captions[0].words[3].edited);
-    }
-
-    #[test]
-    fn accept_alternate_out_of_range_rejected() {
-        let mut p = fixture();
-        p.captions[0].words[3].alternates = vec![AlternateRead {
-            text: "again,".into(),
-            confidence: 80.0,
-        }];
-        let err = accept_alternate(&p, "c1", 3, 5, 100).unwrap_err();
-        assert_eq!(err.code(), "validation");
-    }
-
     // ── retime_word ───────────────────────────────────────────────────────
     #[test]
     fn retime_word_within_bounds() {
@@ -867,5 +849,57 @@ mod tests {
         p.captions[0].start_ms = 3000;
         p.captions[0].end_ms = 2000;
         assert!(p.validate().is_err());
+    }
+
+    // ── What the user types ────────────────────────────────────────────────
+
+    fn typed(text: &str) -> Project {
+        let mut p = fixture();
+        p.captions[0].words[0].place_id = Some("q:0".into());
+        p.questions = vec![crate::model::Question {
+            id: "q".into(),
+            kind: crate::model::QuestionKind::Word,
+            place_ids: vec!["q:0".into()],
+            speaker_id: None,
+            text: "x".into(),
+            options: vec![],
+            score: 1.0,
+            asked: true,
+            status: crate::model::QuestionStatus::Open,
+        }];
+        let id = p.captions[0].id.clone();
+        set_caption_text(&p, &id, text, 9).unwrap()
+    }
+
+    #[test]
+    fn typing_keeps_the_timing_of_words_left_alone() {
+        let before = fixture();
+        let old = &before.captions[0];
+        let text = format!("{} nytt ord", old.text());
+        let p = typed(&text);
+        assert_eq!(p.captions[0].text(), text);
+        assert_eq!(p.captions[0].words[0].start_ms, old.words[0].start_ms);
+        assert!(!p.captions[0].words[0].edited);
+        assert!(p.captions[0].words.last().unwrap().edited);
+        assert_eq!(p.questions.len(), 1, "its word is still there");
+    }
+
+    #[test]
+    fn typing_over_a_word_removes_the_question_about_it() {
+        assert!(typed("helt annen tekst").questions.is_empty());
+    }
+
+    #[test]
+    fn a_new_name_makes_a_new_speaker_and_an_old_one_is_reused() {
+        let p = fixture();
+        let (a, b) = (p.captions[0].id.clone(), p.captions[1].id.clone());
+        let p = set_speaker(&p, &a, " Ingrid ", 1).unwrap();
+        let p = set_speaker(&p, &b, "ingrid", 1).unwrap();
+        assert_eq!(p.speakers.len(), 1);
+        assert_eq!(p.captions[0].speaker_id, p.captions[1].speaker_id);
+        assert_eq!(
+            set_speaker(&p, &b, "", 1).unwrap().captions[1].speaker_id,
+            None
+        );
     }
 }

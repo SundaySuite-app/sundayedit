@@ -1,4 +1,4 @@
-//! The models, as packs the user understands: Norwegian, English, speakers.
+//! The models, as packs the user understands: Norwegian, English, speakers, translation.
 //!
 //! Every file is pinned to one revision, one size and one checksum — exactly the files that
 //! were measured. A download goes to a `.part` file and only gets its real name once the
@@ -21,6 +21,7 @@ pub enum ModelPack {
     Norwegian,
     English,
     Speakers,
+    Translation,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -150,6 +151,16 @@ const NORWEGIAN: &[Source] = &[
         sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
         target: Target::File("pianissimo/vocab.txt"),
     },
+    Source {
+        url: hf!(
+            "KlangAI/pianissimo-no-onnx",
+            "787efb7be7493f05df20fa8693772d68ce1f3304",
+            "prompt.onnx"
+        ),
+        bytes: 17_839_475,
+        sha256: "fecaff2a6e3a95e2f7c441263062f7f04d33ea80bdcee308f7e93c4c4dbc2879",
+        target: Target::File("pianissimo/prompt.onnx"),
+    },
     MEL,
 ];
 
@@ -225,8 +236,24 @@ const SPEAKERS: &[Source] = &[
     },
 ];
 
+const TRANSLATION: &[Source] = &[Source {
+    url: hf!(
+        "unsloth/gemma-4-E4B-it-GGUF",
+        "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
+        "gemma-4-E4B-it-Q4_K_M.gguf"
+    ),
+    bytes: 4_977_171_584,
+    sha256: "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+    target: Target::File("gemma-4-E4B-it-Q4_K_M.gguf"),
+}];
+
 impl ModelPack {
-    pub const ALL: [ModelPack; 3] = [Self::Norwegian, Self::English, Self::Speakers];
+    pub const ALL: [ModelPack; 4] = [
+        Self::Norwegian,
+        Self::English,
+        Self::Speakers,
+        Self::Translation,
+    ];
 
     /// The pack that listens to `language` ("no" or "en").
     pub fn for_language(language: &str) -> Self {
@@ -242,7 +269,18 @@ impl ModelPack {
             Self::Norwegian => NORWEGIAN,
             Self::English => ENGLISH,
             Self::Speakers => SPEAKERS,
+            Self::Translation => TRANSLATION,
         }
+    }
+
+    /// Every file of the pack, relative to the models folder.
+    fn files(self) -> impl Iterator<Item = PathBuf> {
+        self.sources().iter().flat_map(|s| match s.target {
+            Target::File(p) => vec![PathBuf::from(p)],
+            Target::Archive(dir, files) => {
+                files.iter().map(|f| Path::new(dir).join(f.name)).collect()
+            }
+        })
     }
 
     pub fn is_installed(self, models: &Path) -> bool {
@@ -272,6 +310,7 @@ impl ModelPack {
                     credit("Segmentation 3.0", "pyannote", "MIT"),
                     credit("CAM++", "3D-Speaker", "Apache 2.0"),
                 ],
+                Self::Translation => vec![credit("Gemma 4 E4B", "Google", "Apache 2.0")],
             },
         }
     }
@@ -290,6 +329,22 @@ impl Source {
                 .all(|f| has_size(&models.join(dir).join(f.name), f.bytes)),
         }
     }
+}
+
+/// Delete the files of `pack`, except those another installed pack also needs.
+pub fn delete(pack: ModelPack, models: &Path) -> AppResult<()> {
+    let needed: Vec<PathBuf> = ModelPack::ALL
+        .into_iter()
+        .filter(|p| *p != pack && p.is_installed(models))
+        .flat_map(|p| p.files())
+        .collect();
+    for f in pack.files().filter(|f| !needed.contains(f)) {
+        match std::fs::remove_file(models.join(f)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 // ── Where each model lives ──────────────────────────────────────────────────
@@ -312,6 +367,9 @@ pub fn mel_model(models: &Path) -> PathBuf {
 }
 pub fn segmentation_model(models: &Path) -> PathBuf {
     models.join("speakers/model.onnx")
+}
+pub fn translation_model(models: &Path) -> PathBuf {
+    models.join("gemma-4-E4B-it-Q4_K_M.gguf")
 }
 pub fn voice_model(models: &Path) -> PathBuf {
     models.join("speakers/voice.onnx")
@@ -477,6 +535,30 @@ fn check(got: &str, want: &str) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_pack_spares_what_another_one_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |p: &Path, n: u64| {
+            let p = dir.path().join(p);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::File::create(p).unwrap().set_len(n).unwrap();
+        };
+        for pack in [ModelPack::Norwegian, ModelPack::English] {
+            for s in pack.sources() {
+                match s.target {
+                    Target::File(p) => put(Path::new(p), s.bytes),
+                    Target::Archive(d, files) => files
+                        .iter()
+                        .for_each(|f| put(&Path::new(d).join(f.name), f.bytes)),
+                }
+            }
+        }
+        delete(ModelPack::Norwegian, dir.path()).unwrap();
+        assert!(ModelPack::English.is_installed(dir.path()));
+        assert!(!ModelPack::Norwegian.is_installed(dir.path()));
+        assert!(!whisper_model(dir.path(), "no").exists());
+    }
 
     #[test]
     fn every_source_is_pinned() {

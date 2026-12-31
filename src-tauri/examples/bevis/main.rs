@@ -15,7 +15,9 @@ use std::time::Instant;
 
 use serde::Deserialize;
 use serde_json::json;
-use sundayedit_lib::services::asr::{AsrOptions, first, packs, second::SecondListener};
+use sundayedit_lib::services::asr::{
+    AsrOptions, chunks::Heard, first, packs, second::SecondListener,
+};
 use sundayedit_lib::services::doubt::{HeardWord, join, signals, text::Lang};
 use sundayedit_lib::services::voices;
 
@@ -93,7 +95,9 @@ fn lytt(a: &[String]) -> Res<()> {
             &packs::whisper_model(&m, sprak),
             &pcm,
             &valg,
-            &|_| {},
+            Heard::default(),
+            None,
+            &|_, _| {},
             &stopp,
         )?;
         lagre("forste", t, &ord)?;
@@ -122,12 +126,12 @@ fn lytt(a: &[String]) -> Res<()> {
         return Ok(());
     }
     let t = Instant::now();
-    let mut n = if sprak == "no" {
-        SecondListener::pianissimo(&packs::pianissimo_dir(&m), &ordliste)?
+    let mut n = if sprak != "en" {
+        SecondListener::pianissimo(&packs::pianissimo_dir(&m), sprak == "nn", &ordliste)?
     } else {
         SecondListener::parakeet(&packs::mel_model(&m), &packs::parakeet_dir(&m))?
     };
-    let ord = n.listen(&pcm, &|_| {}, &stopp)?;
+    let ord = n.listen(&pcm, Heard::default(), None, &|_, _| {}, &stopp)?;
     lagre("andre", t, &ord)?;
     std::fs::write(
         ut.join("tider.json"),

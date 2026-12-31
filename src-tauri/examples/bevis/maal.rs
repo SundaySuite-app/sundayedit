@@ -1,7 +1,6 @@
 //! Måler spørsmålene mot en fasit.
 
 use serde::Serialize;
-use sundayedit_lib::services::asr::calibration::{ConfidenceInterval, wilson_interval};
 
 use sundayedit_lib::services::doubt::{
     HeardWord, join,
@@ -322,5 +321,40 @@ mod tests {
             NO,
         );
         assert_eq!((r.feilsteder, r.fanget), (1, 0));
+    }
+}
+
+/// A two-sided confidence interval for a proportion (e.g. recall), 0..1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ConfidenceInterval {
+    pub point: f32,
+    pub lower: f32,
+    pub upper: f32,
+}
+
+/// Wilson score interval for `successes` out of `n` Bernoulli trials.
+///
+/// `z` is the standard-normal quantile for the desired coverage (1.96 ≈ 95 %).
+/// Unlike the textbook `p ± z·√(p(1-p)/n)` it stays inside `[0, 1]` and does not
+/// collapse to a zero-width interval when `p` hits 0 or 1. `n == 0` yields the full
+/// `[0, 1]` interval (no information).
+pub fn wilson_interval(successes: usize, n: usize, z: f32) -> ConfidenceInterval {
+    if n == 0 {
+        return ConfidenceInterval {
+            point: 0.0,
+            lower: 0.0,
+            upper: 1.0,
+        };
+    }
+    let n_f = n as f32;
+    let p = successes as f32 / n_f;
+    let z2 = z * z;
+    let denom = 1.0 + z2 / n_f;
+    let centre = (p + z2 / (2.0 * n_f)) / denom;
+    let margin = (z / denom) * ((p * (1.0 - p) / n_f) + z2 / (4.0 * n_f * n_f)).sqrt();
+    ConfidenceInterval {
+        point: p,
+        lower: (centre - margin).clamp(0.0, 1.0),
+        upper: (centre + margin).clamp(0.0, 1.0),
     }
 }

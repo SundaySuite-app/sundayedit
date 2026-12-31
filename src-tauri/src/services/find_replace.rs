@@ -305,7 +305,6 @@ mod tests {
                     notes: None,
                     ai_generated: true,
                     last_edited_at: 0,
-                    track_id: None,
                 }
             })
             .collect();
@@ -320,20 +319,16 @@ mod tests {
             video_fps: 30.0,
             audio_wav_path: None,
             language: "en".into(),
-            default_style: Style::broadcast_news(),
+            default_style: Style::default(),
             context_description: None,
             captions: caps,
             speakers: vec![],
-            glossary: vec![],
-            clips: vec![],
-            talk_summary: None,
             export_config: crate::model::ExportConfig::default(),
-            project_meta: crate::model::ProjectMeta::default(),
             created_at: 0,
             updated_at: 0,
-            media: vec![],
-            tracks: vec![],
-            timeline_items: vec![],
+            questions: vec![],
+            translations: vec![],
+            word_list_id: None,
         }
     }
 

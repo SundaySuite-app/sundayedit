@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 use super::AsrOptions;
-use super::chunks::{SAMPLE_RATE, WHISPER_PIECE_S, quiet_cuts};
+use super::chunks::{Heard, SAMPLE_RATE, WHISPER_PIECE_S, quiet_cuts};
 use crate::error::{AppError, AppResult};
 use crate::services::doubt::HeardWord;
 
@@ -15,13 +15,16 @@ fn internal(what: &str, e: impl std::fmt::Display) -> AppError {
     AppError::Internal(format!("{what}: {e}"))
 }
 
-/// Transcribe 16 kHz mono `pcm`. `progress` gets 0..1 after each piece. Raising `cancel` stops
-/// the run inside the current piece.
+/// Transcribe 16 kHz mono `pcm`, going on from `heard`. `after_piece` gets how far it has come
+/// (0..1) and everything heard. It stops when `pieces` have been heard, if that is given.
+/// Raising `cancel` stops the run inside the current piece.
 pub fn listen(
     model: &Path,
     pcm: &[f32],
     opts: &AsrOptions,
-    progress: &dyn Fn(f32),
+    mut heard: Heard,
+    pieces: Option<usize>,
+    after_piece: &dyn Fn(f32, &Heard),
     cancel: &Arc<AtomicBool>,
 ) -> AppResult<Vec<HeardWord>> {
     let ctx = WhisperContext::new_with_params(model, WhisperContextParameters::default())
@@ -32,8 +35,11 @@ pub fn listen(
     // The word list goes with every piece, so a name is known in minute 50 too.
     let prompt = opts.initial_prompt();
     let per_ms = SAMPLE_RATE / 1000;
-    let mut out: Vec<HeardWord> = Vec::new();
-    for (a, b) in quiet_cuts(pcm, WHISPER_PIECE_S, 8.0) {
+    for (a, b) in quiet_cuts(pcm, WHISPER_PIECE_S, 8.0)
+        .into_iter()
+        .take(pieces.unwrap_or(usize::MAX))
+        .skip(heard.pieces)
+    {
         let start_ms = (a / per_ms) as i64;
         let end_ms = (b / per_ms) as i64;
         let mut p = FullParams::new(SamplingStrategy::BeamSearch {
@@ -84,14 +90,15 @@ pub fn listen(
                 .map(|t| t.token_probability().max(1e-6).ln())
                 .collect();
             let p = (logs.iter().sum::<f32>() / logs.len().max(1) as f32).exp();
-            out.push(HeardWord::new(
+            heard.words.push(HeardWord::new(
                 text,
                 (start_ms + s.start_timestamp() * 10).min(end_ms),
                 (start_ms + s.end_timestamp() * 10).min(end_ms),
                 p,
             ));
         }
-        progress(b as f32 / pcm.len() as f32);
+        heard.pieces += 1;
+        after_piece(b as f32 / pcm.len() as f32, &heard);
     }
-    Ok(out)
+    Ok(heard.words)
 }

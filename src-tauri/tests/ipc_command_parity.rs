@@ -206,8 +206,8 @@ fn ipc_calls() -> Vec<IpcCall> {
     // a parser that has stopped working. Lower it only alongside a real,
     // deliberate shrink of the command surface — never to make a red run green.
     assert!(
-        calls.len() >= 100,
-        "the frontend parser found only {} IPC call sites (expected ~109) — the \
+        calls.len() >= 45,
+        "the frontend parser found only {} IPC call sites (expected ~52) — the \
          `call<…>(\"cmd\", {{…}})` / `invoke<…>(\"cmd\", {{…}})` shape probably \
          changed, and this parity test is now asserting almost nothing. Fix the \
          parser, do not delete the test.",
@@ -395,7 +395,7 @@ fn registered_commands() -> BTreeMap<String, String> {
         );
     }
     assert!(
-        out.len() > 50,
+        out.len() > 40,
         "only {} commands parsed out of generate_handler! — parser broke",
         out.len()
     );

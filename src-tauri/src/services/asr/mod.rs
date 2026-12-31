@@ -1,85 +1,31 @@
-//! Automatic speech recognition (ASR) layer — Phase 2.
+//! Listening. Two independent models transcribe the same recording; `services::doubt` then
+//! compares them.
 //!
-//! One trait (`AsrProvider`) abstracts over local Whisper and the cloud
-//! providers. Everything downstream — the captionizer, the editor, the
-//! confidence highlights — works against the normalized `Transcript`
-//! type and never cares which backend produced it.
-//!
-//! Submodules:
-//!   - `confidence`  — logprob → 0..100 normalization (killer feature #1)
-//!   - `model`       — Whisper model registry (sizes, URLs, recommend)
-//!   - `captionize`  — Transcript → Caption[] with slide-breaking
-//!   - `cloud`       — cloud provider response normalization
-//!   - `local`       — LocalWhisperProvider (feature-gated on `whisper`)
+//!   - `packs`        — the models: download, checksums, where they live
+//!   - `chunks`       — cutting the sound at quiet moments, resuming, sane word times
+//!   - `first`        — Whisper (Norwegian: NB-Whisper), which writes the text
+//!   - `second`       — Pianissimo or Parakeet, which checks it
+//!   - `phrase_boost` — making the second listener expect the word list
+//!   - `captionize`   — words → readable captions
 
-pub mod calibration;
 pub mod captionize;
 pub mod chunks;
-pub mod cloud;
-pub mod confidence;
-pub mod download;
 #[cfg(feature = "whisper")]
 pub mod first;
-pub mod local;
-pub mod model;
 pub mod packs;
 #[cfg(onnx)]
 pub mod phrase_boost;
 #[cfg(onnx)]
 pub mod second;
 
-use std::path::Path;
-
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
-
-use crate::error::AppResult;
-
-/// A fully normalized transcription result. The unit the rest of the app
-/// consumes, regardless of backend.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/lib/bindings/Transcript.ts")]
-pub struct Transcript {
-    pub language: String,
-    pub segments: Vec<Segment>,
-    /// Which backend produced this — shown in the UI ("Local · large-v3-turbo").
-    pub backend: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/lib/bindings/Segment.ts")]
-pub struct Segment {
-    #[ts(type = "number")]
-    pub start_ms: i64,
-    #[ts(type = "number")]
-    pub end_ms: i64,
-    pub words: Vec<TranscribedWord>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/lib/bindings/TranscribedWord.ts")]
-pub struct TranscribedWord {
-    pub text: String,
-    #[ts(type = "number")]
-    pub start_ms: i64,
-    #[ts(type = "number")]
-    pub end_ms: i64,
-    /// Already normalized to 0..100 via `confidence::*`.
-    pub confidence: f32,
-}
-
-/// Options that steer a transcription run. Built from the project's
-/// language + context/glossary (the glossary→initial_prompt assembly is
-/// Phase 3.4; the field is here so the plumbing exists).
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/lib/bindings/AsrOptions.ts")]
+/// What the first listener is told before it starts.
+#[derive(Debug, Clone)]
 pub struct AsrOptions {
-    /// ISO 639-1 or "auto" for language autodetect.
+    /// "no", "nn" or "en".
     pub language: String,
     /// Whisper beam size — higher = more accurate, slower. Default 5.
     pub beam_size: i32,
-    /// Bias recognition toward these terms (Whisper initial_prompt /
-    /// AssemblyAI word_boost / Deepgram keywords). Phase 3.4 populates it.
+    /// Names and terms it should be ready for.
     pub priming_terms: Vec<String>,
     /// Freeform context sentence prepended to the initial_prompt.
     pub context_description: Option<String>,
@@ -88,7 +34,7 @@ pub struct AsrOptions {
 impl Default for AsrOptions {
     fn default() -> Self {
         Self {
-            language: "auto".into(),
+            language: "no".into(),
             beam_size: 5,
             priming_terms: Vec::new(),
             context_description: None,
@@ -97,10 +43,7 @@ impl Default for AsrOptions {
 }
 
 impl AsrOptions {
-    /// Assemble the Whisper `initial_prompt` (≤ 224 tokens — we keep it
-    /// short). Cloud providers use `priming_terms` directly instead.
-    ///
-    /// Pure + testable: "context. Names and terms: a, b, c."
+    /// Whisper's `initial_prompt`. It has room for 224 tokens, so it is kept short.
     pub fn initial_prompt(&self) -> Option<String> {
         let mut parts: Vec<String> = Vec::new();
         if let Some(ctx) = &self.context_description {
@@ -125,42 +68,6 @@ impl AsrOptions {
             Some(parts.join(" "))
         }
     }
-}
-
-/// Progress events streamed to the UI during a run.
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[ts(export, export_to = "../../src/lib/bindings/TranscribeProgress.ts")]
-pub enum TranscribeProgress {
-    /// Model is loading / warming up.
-    Preparing,
-    /// Inference is running — fraction is 0..1 of the audio decoded so far
-    /// (whisper's own progress callback, fired between encoder steps). This is
-    /// the long phase; without it the UI sat on "preparing" for the whole run.
-    Running { fraction: f32 },
-    /// A segment finished — fraction is 0..1 of total audio processed.
-    Segment { fraction: f32, segment: Segment },
-    /// Done.
-    Done,
-}
-
-/// The abstraction both local and cloud backends implement.
-pub trait AsrProvider {
-    /// Human-readable backend name for the UI ("Local · large-v3-turbo").
-    fn name(&self) -> String;
-
-    /// Transcribe `audio_path` (a 16 kHz mono WAV from Phase 1.2).
-    /// `progress` is shared + 'static so the local provider can hand a clone to
-    /// whisper.cpp's progress callback (which outlives any plain borrow);
-    /// `cancel` is polled by the abort callback between encoder steps — raise
-    /// it to stop a run (surfaces as a "cancelled" error).
-    fn transcribe(
-        &self,
-        audio_path: &Path,
-        opts: &AsrOptions,
-        progress: std::sync::Arc<dyn Fn(TranscribeProgress) + Send + Sync>,
-        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) -> AppResult<Transcript>;
 }
 
 #[cfg(test)]
