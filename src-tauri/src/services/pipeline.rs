@@ -9,17 +9,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-
 use crate::error::{AppError, AppResult};
 use crate::model::{ExportConfig, Project, Style, Word};
 use crate::services::asr::captionize::captionize;
-use crate::services::asr::chunks::{Heard, tidy_times};
+#[cfg(feature = "whisper")]
+use crate::services::asr::chunks::Heard;
+use crate::services::asr::chunks::tidy_times;
 use crate::services::asr::packs::ModelPack;
 use crate::services::diarize::{SpeakerTurn, assign_speakers};
+#[cfg(feature = "whisper")]
+use crate::services::doubt::join;
 use crate::services::doubt::text::{Lang, compare, tokens};
-use crate::services::doubt::{HeardWord, join, signals};
+use crate::services::doubt::{HeardWord, signals};
 use crate::services::library::{Recording, Step};
 use crate::services::wordlists::{self, Term};
 use crate::services::{questions, video, waveform};
@@ -81,14 +82,16 @@ pub fn forget(work: &Path) {
     }
 }
 
-fn store<T: Serialize>(path: &Path, value: &T) -> AppResult<()> {
+#[cfg(feature = "whisper")]
+fn store<T: serde::Serialize>(path: &Path, value: &T) -> AppResult<()> {
     let part = path.with_extension("part");
     std::fs::write(&part, serde_json::to_vec(value)?)?;
     std::fs::rename(part, path)?;
     Ok(())
 }
 
-fn stored<T: DeserializeOwned>(path: &Path) -> Option<T> {
+#[cfg(feature = "whisper")]
+fn stored<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
@@ -234,6 +237,7 @@ fn listen(job: &Job, pcm: &[f32], on: &dyn Fn(Update)) -> AppResult<Listened> {
     Ok((first, second, turns))
 }
 
+#[cfg(feature = "whisper")]
 type Keep<'a> = &'a dyn Fn(&Path, Step, f32, &Heard);
 
 #[cfg(onnx)]

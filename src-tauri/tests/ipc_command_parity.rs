@@ -5,23 +5,12 @@
 //! bag of camelCase argument KEYS; Tauri deserializes those keys into the
 //! snake_case parameters of a Rust function. Neither side type-checks the
 //! other. Rename a Rust parameter (or a command) and **both** test suites stay
-//! green — `ipc.contract.test.ts` only pins what ipc.ts SENDS against
-//! hand-written expectations living in the same repo, TS-on-TS — while the app
+//! green while the app
 //! fails at runtime with "invalid args" the moment a user clicks the button.
 //!
-//! This is the third member of the family that closes such seams from the Rust
-//! side by parsing the actual TypeScript source:
-//!
-//!   - `effects_registry_parity.rs`   — effects registry ↔ ffmpeg effects
-//!   - `compose_xfade_vocabulary.rs`  — transition picker ↔ ffmpeg `xfade` enum
-//!   - `ipc_command_parity.rs`        — this file: the renderer ↔ `generate_handler!`
-//!
-//! **Scope: the whole of `src/`, not just `ipc.ts`.** `ipc.ts` is the front
-//! door (`call<T>("cmd", {…})`), but it is not the only one: `composeEngine.ts`
-//! and `timeline/timelineOpsExtra.ts` reach for `invoke()` directly. A guard
-//! that only read ipc.ts would leave exactly those calls — the newest, least
-//! settled ones — unguarded, which is the failure mode this file exists to
-//! prevent. So both shapes are collected from every non-test file under `src/`.
+//! **Scope: the whole of `src/`, not just `ipc.ts`.** `ipc.ts` is the front door
+//! (`call<T>("cmd", {…})`), but nothing stops other code from reaching for `invoke()` directly,
+//! so both shapes are collected from every non-test file under `src/`.
 //!
 //! What is asserted, per call site found:
 //!
@@ -52,18 +41,7 @@ use regex::Regex;
 /// Commands registered in `generate_handler!` that no frontend code calls.
 /// Each one needs a reason — an empty-by-default list is what makes the
 /// "no orphan commands" assertion mean something.
-const NO_WRAPPER: &[(&str, &str)] = &[
-    (
-        "sunday_account_status",
-        "Sunday Account SSO — backend-only for now; no renderer surface reads \
-         the shared session yet (see commands/account.rs).",
-    ),
-    (
-        "sunday_sign_out",
-        "Sunday Account SSO — backend-only for now; sign-out has no renderer \
-         surface yet (see commands/account.rs).",
-    ),
-];
+const NO_WRAPPER: &[(&str, &str)] = &[];
 
 /// The one file allowed to `invoke()` a command name held in a variable:
 /// `ipc.ts`'s own generic `call<T>(cmd, args)` dispatcher. Everywhere else a
@@ -696,73 +674,38 @@ fn the_frontend_parser_reads_the_shapes_the_renderer_actually_uses() {
             .find(|c| c.cmd == cmd)
             .unwrap_or_else(|| panic!("{cmd} not found in any frontend source"))
     };
-
     // Shorthand properties on one line.
     assert_eq!(
-        find("op_split_caption").keys,
-        ["project", "captionId", "atWordIndex"]
+        find("split_caption").keys,
+        ["project", "captionId", "wordIndex"]
     );
-    // A renamed key (`{ project: proj }`) must yield the WIRE name.
-    assert_eq!(find("check_media_paths").keys, ["project"]);
-    // A multi-line object with an expression value (`apiKey ?? null`).
-    assert_eq!(find("polish_captions").keys, ["project", "model", "apiKey"]);
+    // A key whose value has another name must yield the WIRE name.
+    assert_eq!(find("save_term").keys, ["listId", "term"]);
     // No argument object at all.
-    assert!(find("compose_cancel").keys.is_empty());
-
-    // …and the whole point of walking all of src/: raw `invoke` outside ipc.ts
-    // is covered too. These two would be invisible to an ipc.ts-only guard.
-    let extra = find("op_duplicate_timeline_item");
-    assert_eq!(extra.file, "src/features/timeline/timelineOpsExtra.ts");
-    assert_eq!(extra.keys, ["project", "itemId"]);
-    assert_eq!(
-        find("compose_default_encoder").file,
-        "src/lib/composeEngine.ts"
-    );
+    assert!(find("cancel_export").keys.is_empty());
 }
 
 #[test]
 fn the_rust_parser_reads_real_command_signatures() {
-    let ops = rust_commands("operations");
-    let split = &ops["op_split_caption"];
-    assert_eq!(
-        split.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-        ["project", "caption_id", "at_word_index"]
-    );
-
-    // `tauri::Window` + `tauri::State<'_, …>` are injected, never on the wire —
-    // and a generic with a lifetime must not split the parameter list.
-    let compose = rust_commands("compose");
-    assert_eq!(
-        compose["compose_render"]
+    let names = |module: &str, cmd: &str| {
+        rust_commands(module)[cmd]
             .iter()
-            .map(|p| p.name.as_str())
-            .collect::<Vec<_>>(),
-        ["project", "output", "settings"]
-    );
-
-    // `Option<…>` is recognised as omittable…
-    let polish = rust_commands("polish");
-    let api_key = polish["polish_captions"]
-        .iter()
-        .find(|p| p.name == "api_key")
-        .expect("polish_captions takes api_key");
-    assert!(api_key.optional);
-    // …while a plain type is required.
-    assert!(
-        !polish["polish_captions"]
-            .iter()
-            .find(|p| p.name == "project")
-            .unwrap()
-            .optional
-    );
-
-    // A tuple inside a generic must not be split on its inner comma.
-    let cleanup = rust_commands("cleanup");
+            .map(|p| p.name.clone())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        cleanup["apply_ripple_cuts"]
-            .iter()
-            .map(|p| p.name.as_str())
-            .collect::<Vec<_>>(),
-        ["project", "cuts"]
+        names("edit", "split_caption"),
+        ["project", "caption_id", "word_index"]
     );
+    // `State<'_, …>` is injected, never on the wire — and a generic with a lifetime must not
+    // split the parameter list.
+    assert_eq!(
+        names("translate", "translate_project"),
+        ["project", "language", "caption_ids"]
+    );
+    // `Option<…>` may be left out, a plain type may not.
+    let resume = &rust_commands("recordings")["resume_recording"];
+    let optional = |name: &str| resume.iter().find(|p| p.name == name).unwrap().optional;
+    assert!(optional("language"));
+    assert!(!optional("same_language"));
 }

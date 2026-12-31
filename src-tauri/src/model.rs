@@ -339,7 +339,6 @@ pub struct Project {
 }
 
 impl Project {
-    /// Questions waiting for the user.
     /// When the words with an unanswered question are said, first to last.
     pub fn open_places(&self) -> Vec<i64> {
         let open: std::collections::HashSet<&str> = self
@@ -364,6 +363,7 @@ impl Project {
         out
     }
 
+    /// How many questions wait for the user.
     pub fn open_questions(&self) -> u32 {
         self.questions
             .iter()

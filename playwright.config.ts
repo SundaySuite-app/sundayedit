@@ -1,8 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// End-to-end specs run against the built web frontend served by `vite preview`.
-// Tauri-specific flows (real IPC) move to tauri-driver in a later phase; for now
-// the smoke spec asserts the app shell renders + routes in a browser.
+// End-to-end specs run the built UI in a browser, with tests/e2e/fixtures/backend.ts playing the
+// engine. E2E_CHROMIUM points at a browser already on the machine, to save a download.
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: true,
@@ -12,6 +11,7 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:4173",
     trace: "on-first-retry",
+    launchOptions: { executablePath: process.env.E2E_CHROMIUM },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {

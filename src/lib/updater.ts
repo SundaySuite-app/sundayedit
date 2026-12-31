@@ -1,33 +1,15 @@
-/**
- * Auto-update helpers (Phase 9.2).
- *
- * Thin wrappers over the Tauri updater + process plugins. `check()` reaches
- * the GitHub Releases `latest.json` manifest configured in tauri.conf.json,
- * verifies the bundle's signature against the embedded public key, and
- * reports whether a newer signed build exists.
- *
- * Everything is guarded: in a plain browser (vite dev without Tauri),
- * offline, or before the first release exists, `checkForUpdate` simply
- * resolves to null instead of throwing — so the app never breaks on a
- * failed update check.
- */
-
-import { check, type Update } from "@tauri-apps/plugin-updater";
+/** New versions, from the signed list on GitHub (see `tauri.conf.json`). */
 import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { save } from "./useProjectStore";
 
 export type { Update };
 
-export async function checkForUpdate(): Promise<Update | null> {
-  try {
-    return await check();
-  } catch {
-    // Not a Tauri desktop context, offline, or no manifest published yet.
-    return null;
-  }
-}
+/** The newer version, or null if this is the newest. */
+export const findUpdate = (): Promise<Update | null> => check();
 
-/** Download + install the update, then relaunch into the new version. */
 export async function installAndRelaunch(update: Update): Promise<void> {
+  if (!(await save())) return;
   await update.downloadAndInstall();
   await relaunch();
 }

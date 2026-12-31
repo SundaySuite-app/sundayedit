@@ -19,7 +19,8 @@ use services::queue::Queue;
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,ort=warn".into()),
         )
         .with_target(false)
         .init();
@@ -79,7 +80,7 @@ pub fn run() {
             commands::account::sunday_account_status,
             commands::account::sunday_sign_out,
             commands::deeplink::deeplink_parse_import,
-            commands::deeplink::deeplink_captions_callback_url,
+            commands::deeplink::send_back,
             commands::edit::answer_question,
             commands::edit::skip_question,
             commands::edit::set_caption_text,
@@ -108,6 +109,7 @@ pub fn run() {
             commands::recordings::last_choice,
             commands::recordings::pause_recording,
             commands::recordings::resume_recording,
+            commands::recordings::change_recording,
             commands::recordings::relink_recording,
             commands::recordings::remove_recording,
             commands::recordings::open_project,

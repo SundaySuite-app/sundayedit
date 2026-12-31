@@ -173,6 +173,35 @@ pub async fn resume_recording(
     app.queue.resume(&id).await
 }
 
+/// Change the choices for a recording that has not been listened to yet.
+#[tauri::command]
+pub async fn change_recording(
+    app: State<'_, App>,
+    id: String,
+    name: String,
+    settings: RecordingSettings,
+) -> AppResult<Recording> {
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        return Err(AppError::Validation("a recording needs a name".into()));
+    }
+    let library = &app.queue.library;
+    // It may have started while the user was choosing.
+    let _hold = app.queue.hold().await;
+    if library.recording(&id).await?.state == RecordingState::Ready {
+        return Err(AppError::Validation("it is already done".into()));
+    }
+    pipeline::forget(&library.work_dir(&id));
+    library
+        .update(&id, |r| {
+            r.name = name;
+            r.settings = settings;
+            r.step = Step::Prepare;
+            r.progress = 0.0;
+        })
+        .await
+}
+
 /// Point a recording that has not been listened to yet at a file that was moved.
 #[tauri::command]
 pub async fn relink_recording(
