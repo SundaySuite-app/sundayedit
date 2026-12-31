@@ -4576,7 +4576,7 @@ dependencies = [
 
 [[package]]
 name = "sundayedit"
-version = "0.9.0"
+version = "1.0.0-beta.1"
 dependencies = [
  "bzip2",
  "chrono",

@@ -1,78 +1,216 @@
 <!doctype html>
 <html lang="nb">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>Rett fasiten</title>
-<style>
-  body { margin: 0; background: #12191c; color: #f0f4f4; font: 18px/1.5 "Atkinson Hyperlegible Next", system-ui, sans-serif; }
-  header { position: sticky; top: 0; background: #1b2529; border-bottom: 1px solid #3f5058; padding: 14px 24px; }
-  header > div, main { max-width: 860px; margin: 0 auto; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  p { margin: 0 0 10px; color: #a9b8bc; font-size: 16px; }
-  .rad { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-  main { padding: 20px 24px 120px; }
-  .bit { display: grid; grid-template-columns: 76px 1fr 40px; gap: 12px; align-items: start; margin-bottom: 10px; }
-  textarea { width: 100%; box-sizing: border-box; background: #1b2529; color: inherit; border: 1px solid #6f858d; border-radius: 6px; padding: 9px 12px; font: inherit; resize: none; overflow: hidden; }
-  textarea:focus, button:focus-visible { outline: 3px solid #5ca8ff; outline-offset: 1px; }
-  .ok textarea { border-color: #62d68a; }
-  button { font: inherit; font-size: 16px; min-height: 44px; border-radius: 6px; border: 1px solid #6f858d; background: #27353a; color: inherit; cursor: pointer; padding: 0 12px; }
-  #lagre { background: #62d68a; color: #12191c; border-color: #62d68a; font-weight: 700; }
-  .merke { color: #62d68a; font-size: 24px; line-height: 44px; text-align: center; }
-</style>
-<header><div>
-  <h1 id="navn"></h1>
-  <p>Hør hver linje og skriv det som blir sagt, ord for ord. Ta med «eh» bare når det betyr noe. Tab spiller neste linje, Ctrl + mellomrom spiller på nytt.</p>
-  <div class="rad"><button id="lagre">Lagre fasit</button><span id="status"></span></div>
-</div></header>
-<main></main>
-<audio src="lyd.wav" preload="auto"></audio>
-<script>
-const navn = __NAVN__, data = __DATA__;
-const lyd = document.querySelector('audio'), main = document.querySelector('main');
-const nokkel = 'fasit:' + navn;
-let lagret = {};
-try { lagret = JSON.parse(localStorage.getItem(nokkel)) || {}; } catch {}
-let slutt = 0;
-document.getElementById('navn').textContent = 'Rett fasiten: ' + navn;
-lyd.addEventListener('timeupdate', () => { if (lyd.currentTime * 1000 >= slutt) lyd.pause(); });
-function spill(i) {
-  lyd.currentTime = Math.max(0, data[i].a / 1000 - 0.25);
-  slutt = data[i].b + 150;
-  lyd.play();
-  lagret[i] = lagret[i] || { t: felt[i].value };
-  lagret[i].h = 1;
-  husk();
-}
-function husk() {
-  try { localStorage.setItem(nokkel, JSON.stringify(lagret)); } catch {}
-  let n = 0;
-  data.forEach((_, i) => { const h = !!(lagret[i] && lagret[i].h); n += h; rader[i].classList.toggle('ok', h); rader[i].lastChild.textContent = h ? '✓' : ''; });
-  document.getElementById('status').textContent = n + ' av ' + data.length + ' linjer hørt';
-}
-const felt = [], rader = [];
-data.forEach((d, i) => {
-  const rad = document.createElement('div'); rad.className = 'bit';
-  const k = document.createElement('button');
-  k.textContent = '▶ ' + Math.floor(d.a / 60000) + ':' + String(Math.floor(d.a / 1000) % 60).padStart(2, '0');
-  k.tabIndex = -1; k.style.padding = '0 4px';
-  k.setAttribute('aria-label', 'Spill linje ' + (i + 1));
-  const t = document.createElement('textarea');
-  t.rows = 1; t.value = lagret[i] ? lagret[i].t : d.t; t.spellcheck = false;
-  t.setAttribute('aria-label', 'Tekst for linje ' + (i + 1));
-  const pass = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
-  k.onclick = () => { t.focus({ preventScroll: true }); spill(i); };
-  t.addEventListener('keyup', e => { if (e.key === 'Tab') spill(i); });
-  t.addEventListener('keydown', e => { if (e.ctrlKey && e.code === 'Space') { e.preventDefault(); spill(i); } });
-  t.oninput = () => { pass(); lagret[i] = { ...(lagret[i] || {}), t: t.value }; husk(); };
-  const m = document.createElement('div'); m.className = 'merke';
-  rad.append(k, t, m); main.append(rad); felt.push(t); rader.push(rad); pass();
-});
-husk();
-document.getElementById('lagre').onclick = () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([felt.map(t => t.value.trim()).filter(Boolean).join('\n') + '\n'], { type: 'text/plain' }));
-  a.download = 'fasit-' + navn + '.txt';
-  a.click();
-};
-</script>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width" />
+  <title>Rett fasiten</title>
+  <style>
+    body {
+      margin: 0;
+      background: #12191c;
+      color: #f0f4f4;
+      font:
+        18px/1.5 "Atkinson Hyperlegible Next",
+        system-ui,
+        sans-serif;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      background: #1b2529;
+      border-bottom: 1px solid #3f5058;
+      padding: 14px 24px;
+    }
+    header > div,
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 4px;
+    }
+    p {
+      margin: 0 0 10px;
+      color: #a9b8bc;
+      font-size: 16px;
+    }
+    .rad {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    main {
+      padding: 20px 24px 120px;
+    }
+    .bit {
+      display: grid;
+      grid-template-columns: 76px 1fr 40px;
+      gap: 12px;
+      align-items: start;
+      margin-bottom: 10px;
+    }
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      background: #1b2529;
+      color: inherit;
+      border: 1px solid #6f858d;
+      border-radius: 6px;
+      padding: 9px 12px;
+      font: inherit;
+      resize: none;
+      overflow: hidden;
+    }
+    textarea:focus,
+    button:focus-visible {
+      outline: 3px solid #5ca8ff;
+      outline-offset: 1px;
+    }
+    .ok textarea {
+      border-color: #62d68a;
+    }
+    button {
+      font: inherit;
+      font-size: 16px;
+      min-height: 44px;
+      border-radius: 6px;
+      border: 1px solid #6f858d;
+      background: #27353a;
+      color: inherit;
+      cursor: pointer;
+      padding: 0 12px;
+    }
+    #lagre {
+      background: #62d68a;
+      color: #12191c;
+      border-color: #62d68a;
+      font-weight: 700;
+    }
+    .merke {
+      color: #62d68a;
+      font-size: 24px;
+      line-height: 44px;
+      text-align: center;
+    }
+  </style>
+  <header>
+    <div>
+      <h1 id="navn"></h1>
+      <p>
+        Hør hver linje og skriv det som blir sagt, ord for ord. Ta med «eh» bare
+        når det betyr noe. Tab spiller neste linje, Ctrl + mellomrom spiller på
+        nytt.
+      </p>
+      <div class="rad">
+        <button id="lagre">Lagre fasit</button><span id="status"></span>
+      </div>
+    </div>
+  </header>
+  <main></main>
+  <audio src="lyd.wav" preload="auto"></audio>
+  <script>
+    const navn = __NAVN__,
+      data = __DATA__;
+    const lyd = document.querySelector("audio"),
+      main = document.querySelector("main");
+    const nokkel = "fasit:" + navn;
+    let lagret = {};
+    try {
+      lagret = JSON.parse(localStorage.getItem(nokkel)) || {};
+    } catch {}
+    let slutt = 0;
+    document.getElementById("navn").textContent = "Rett fasiten: " + navn;
+    lyd.addEventListener("timeupdate", () => {
+      if (lyd.currentTime * 1000 >= slutt) lyd.pause();
+    });
+    function spill(i) {
+      lyd.currentTime = Math.max(0, data[i].a / 1000 - 0.25);
+      slutt = data[i].b + 150;
+      lyd.play();
+      lagret[i] = lagret[i] || { t: felt[i].value };
+      lagret[i].h = 1;
+      husk();
+    }
+    function husk() {
+      try {
+        localStorage.setItem(nokkel, JSON.stringify(lagret));
+      } catch {}
+      let n = 0;
+      data.forEach((_, i) => {
+        const h = !!(lagret[i] && lagret[i].h);
+        n += h;
+        rader[i].classList.toggle("ok", h);
+        rader[i].lastChild.textContent = h ? "✓" : "";
+      });
+      document.getElementById("status").textContent =
+        n + " av " + data.length + " linjer hørt";
+    }
+    const felt = [],
+      rader = [];
+    data.forEach((d, i) => {
+      const rad = document.createElement("div");
+      rad.className = "bit";
+      const k = document.createElement("button");
+      k.textContent =
+        "▶ " +
+        Math.floor(d.a / 60000) +
+        ":" +
+        String(Math.floor(d.a / 1000) % 60).padStart(2, "0");
+      k.tabIndex = -1;
+      k.style.padding = "0 4px";
+      k.setAttribute("aria-label", "Spill linje " + (i + 1));
+      const t = document.createElement("textarea");
+      t.rows = 1;
+      t.value = lagret[i] ? lagret[i].t : d.t;
+      t.spellcheck = false;
+      t.setAttribute("aria-label", "Tekst for linje " + (i + 1));
+      const pass = () => {
+        t.style.height = "auto";
+        t.style.height = t.scrollHeight + 2 + "px";
+      };
+      k.onclick = () => {
+        t.focus({ preventScroll: true });
+        spill(i);
+      };
+      t.addEventListener("keyup", (e) => {
+        if (e.key === "Tab") spill(i);
+      });
+      t.addEventListener("keydown", (e) => {
+        if (e.ctrlKey && e.code === "Space") {
+          e.preventDefault();
+          spill(i);
+        }
+      });
+      t.oninput = () => {
+        pass();
+        lagret[i] = { ...(lagret[i] || {}), t: t.value };
+        husk();
+      };
+      const m = document.createElement("div");
+      m.className = "merke";
+      rad.append(k, t, m);
+      main.append(rad);
+      felt.push(t);
+      rader.push(rad);
+      pass();
+    });
+    husk();
+    document.getElementById("lagre").onclick = () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob(
+          [
+            felt
+              .map((t) => t.value.trim())
+              .filter(Boolean)
+              .join("\n") + "\n",
+          ],
+          { type: "text/plain" },
+        ),
+      );
+      a.download = "fasit-" + navn + ".txt";
+      a.click();
+    };
+  </script>
 </html>

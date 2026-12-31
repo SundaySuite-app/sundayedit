@@ -3,13 +3,13 @@
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{AppError, AppResult};
 use crate::model::Project;
 use crate::services::export::write_ass;
-use crate::services::video::ffmpeg_path;
+use crate::services::video::{ffmpeg_path, program};
 
 /// Escape a path for use inside an ffmpeg filter: once for the option, once for the graph.
 fn filter_path(p: &Path) -> String {
@@ -136,7 +136,7 @@ fn run(
     cancel: &AtomicBool,
 ) -> AppResult<Result<(), String>> {
     let mut child = Running(
-        Command::new(ffmpeg_path())
+        program(ffmpeg_path())
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -228,7 +228,7 @@ pub fn still(p: &Project, at_ms: i64) -> AppResult<Vec<u8>> {
         ),
     ]);
     a.extend(["-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"].map(String::from));
-    let o = Command::new(ffmpeg_path())
+    let o = program(ffmpeg_path())
         .args(&a)
         .stdin(Stdio::null())
         .output()

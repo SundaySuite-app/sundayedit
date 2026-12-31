@@ -25,7 +25,7 @@ pub struct Server {
     key: String,
 }
 
-/// Where the bundled `llama-server` is.
+/// Where the bundled `llama-server` is. Intel Macs have none.
 pub fn server_path(resources: Option<&Path>) -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("SUNDAYEDIT_LLAMA") {
         return Some(p.into());
@@ -51,7 +51,7 @@ impl Server {
             .local_addr()?
             .port();
         let key = uuid::Uuid::new_v4().simple().to_string();
-        let mut child = Command::new(program)
+        let mut child = Command::from(crate::services::video::program(program))
             .arg("-m")
             .arg(model)
             .args(["--host", "127.0.0.1", "--port", &port.to_string()])

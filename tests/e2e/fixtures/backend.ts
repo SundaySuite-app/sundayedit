@@ -12,6 +12,8 @@ import type { Page } from "@playwright/test";
 export interface Setup {
   /** Nothing downloaded and nothing added: how the app looks the first time. */
   fresh?: boolean;
+  /** Intel Macs have no translation program. */
+  noTranslation?: boolean;
   /** Commands that fail, with the code they fail with. */
   fail?: Record<string, string>;
   language?: "no" | "en";
@@ -278,7 +280,7 @@ function backend(setup: Setup) {
     pack("english", 1.3, "Whisper", true),
     pack("speakers", 0.04, "Pyannote", true),
     pack("translation", 5, "Gemma", true),
-  ];
+  ].filter((p) => p.pack !== "translation" || !setup.noTranslation);
   let settings = {
     first_round: 15,
     autoplay: false,

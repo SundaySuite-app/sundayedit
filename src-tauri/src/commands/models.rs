@@ -5,10 +5,16 @@ use tauri::{Emitter, State, Window};
 use super::App;
 use crate::error::{AppError, AppResult};
 use crate::services::asr::packs::{self, ModelPack, ModelPackInfo};
+use crate::services::llm::server_path;
 
 #[tauri::command]
 pub fn model_packs(app: State<'_, App>) -> Vec<ModelPackInfo> {
-    ModelPack::ALL.map(|p| p.info(&app.models)).to_vec()
+    let can_translate = server_path(app.resources.as_deref()).is_some();
+    ModelPack::ALL
+        .into_iter()
+        .filter(|p| can_translate || *p != ModelPack::Translation)
+        .map(|p| p.info(&app.models))
+        .collect()
 }
 
 /// Free space where the models are kept, in bytes.

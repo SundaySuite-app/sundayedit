@@ -49,7 +49,7 @@ import { Timeline } from "./Timeline";
 /** Windows with room for both the picture and some lines under it. */
 const TALL = "(min-height: 760px)";
 const STAYS =
-  "[@media(min-height:760px)]:sticky [@media(min-height:760px)]:top-0";
+  "[@media(min-height:760px)]:sticky [@media(min-height:760px)]:top-[57px]";
 
 type Show = "all" | "unsure" | "fast";
 
@@ -110,7 +110,7 @@ export function Fix({ project }: { project: Project }) {
   return (
     <main
       className="flex flex-1 flex-col"
-      style={{ ["--stage" as string]: "clamp(372px, 100vh - 528px, 560px)" }}
+      style={{ ["--stage" as string]: "clamp(345px, 100vh - 528px, 560px)" }}
     >
       {/* The picture and the sound stay in sight while the user goes through the lines. */}
       <div className={`${STAYS} z-10 flex-none`}>
@@ -255,7 +255,7 @@ const Row = memo(
     return (
       <li
         ref={ref}
-        className={`border-line flex scroll-mt-[calc(var(--stage)+150px)] flex-wrap items-center gap-x-5 border-b px-3 py-0.5 [contain-intrinsic-size:auto_49px] [content-visibility:auto] ${on ? "bg-raised" : ""}`}
+        className={`border-line flex scroll-mt-[calc(var(--stage)+207px)] flex-wrap items-center gap-x-5 border-b px-3 py-0.5 [contain-intrinsic-size:auto_49px] [content-visibility:auto] ${on ? "bg-raised" : ""}`}
       >
         <button
           type="button"

@@ -93,6 +93,12 @@ export function ProjectHeader({
       (r) => r.status !== "translated",
     ),
   ).length;
+  // There is no translation program for Intel Macs.
+  const canTranslate = useApp(
+    (s) =>
+      project.translations.length > 0 ||
+      s.packs.some((p) => p.pack === "translation"),
+  );
   const to = (s: StepName) => () =>
     void go({ name: "project", id: project.id, step: s });
   return (
@@ -126,18 +132,20 @@ export function ProjectHeader({
         </NavButton>
       </nav>
       <div className="flex flex-[1_1_200px] justify-end">
-        <NavButton
-          on={step === "translate"}
-          current="page"
-          onClick={to("translate")}
-        >
-          {t("translate")}
-          {todo > 0 ? (
-            <Count n={todo} />
-          ) : (
-            project.translations.length > 0 && <Ok />
-          )}
-        </NavButton>
+        {canTranslate && (
+          <NavButton
+            on={step === "translate"}
+            current="page"
+            onClick={to("translate")}
+          >
+            {t("translate")}
+            {todo > 0 ? (
+              <Count n={todo} />
+            ) : (
+              project.translations.length > 0 && <Ok />
+            )}
+          </NavButton>
+        )}
       </div>
     </header>
   );

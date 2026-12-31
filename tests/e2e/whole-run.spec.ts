@@ -164,6 +164,16 @@ test("the first time, models are downloaded before anything else", async ({
   ).toBeVisible();
 });
 
+test("where there is no translation program, there is no button for it", async ({
+  page,
+}) => {
+  await useBackend(page, { noTranslation: true });
+  await page.goto("/");
+  await button(page, "Svar").click();
+  await expect(step(page, "Rett")).toBeVisible();
+  await expect(button(page, /^Oversett/)).toHaveCount(0);
+});
+
 test("a recording sent from another Sunday app goes back to it", async ({
   page,
 }) => {

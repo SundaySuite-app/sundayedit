@@ -1,5 +1,7 @@
 # Architecture Decision Records — SundayEdit
 
+> **From 1.0, read ADR-016 to ADR-020 first.** The app was rebuilt around captions alone. ADR-003, 005, 007 to 013 describe the video editor and cloud services that are gone; they are kept as history.
+
 ## ADR-001 — Tauri 2, matching SundayStage
 
 **Status:** Accepted (2026-05-28)
@@ -509,3 +511,37 @@ must be re-triaged as shipped code.
     need a leading `./`.
   - Revisit when typescript-eslint supports TS >= 7.1: both aliases then
     collapse into a single `"typescript": "^7"`.
+
+## ADR-016 — Only a captioning tool again
+
+**Status:** Accepted (2026-12-30) — supersedes ADR-007 to ADR-013
+
+Version 0.9 did too much at once and wrote too poor a text. The video editor, reels, effects, the media library and every cloud service were removed. What is left does one thing: recording in, captions out. Version 0.9.0 stays under its tag. Old projects open as a copy with their captions and word list; clips and timeline do not follow, and the app says so.
+
+## ADR-017 — Two listeners, and doubt where they disagree
+
+**Status:** Accepted (2026-12-31) — supersedes ADR-003
+
+A speech model's own confidence is a weak sign of error. Two different models disagreeing is a stronger one. So every recording is heard twice, and the comparison (`services/doubt`) decides what to ask about, together with low confidence, likeness to the word list, one name spelled two ways, and numbers. The coloured confidence tiers are gone. Numbers: `docs/CALIBRATION.md`.
+
+Cost: a run takes longer, and a mistake both models make is not seen.
+
+## ADR-018 — Questions come from rules, not from a language model
+
+**Status:** Accepted (2026-12-31)
+
+Three local language models (4 to 9 billion parameters) were tried as judges of which doubts to ask about. None beat the rules clearly enough to be worth several gigabytes and the waiting. The rules are pure functions, give the same answer every time, and can be tested. A place is asked about from score 0.4, at most fifteen in the first round. Everything below is underlined in the text.
+
+## ADR-019 — The language model runs in its own process
+
+**Status:** Accepted (2026-12-31)
+
+Translation uses `llama-server` from llama.cpp, started when needed and stopped afterwards, on 127.0.0.1 with a random port and a key for that run. Two copies of ggml in one program (whisper.cpp and llama.cpp) collide; two processes do not. The binaries are fetched by `scripts/fetch-llama.mjs`, pinned to one release and checksum.
+
+There is no llama.cpp build for Intel Macs, so there is no translation there. The app leaves the button out rather than showing one that fails.
+
+## ADR-020 — macOS 13.3 is the oldest version
+
+**Status:** Accepted (2026-12-31)
+
+`llama-server` and the interface's CSS both need it. Before this the app said 10.15.

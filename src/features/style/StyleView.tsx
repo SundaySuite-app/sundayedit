@@ -66,7 +66,7 @@ export function StyleView({ project }: { project: Project }) {
   return (
     <main className="flex flex-1 flex-wrap">
       <div className="bg-video min-w-0 flex-[2_1_640px]">
-        <div className="sticky top-0 flex max-h-[calc(100vh-57px)] items-center justify-center min-[1060px]:h-screen">
+        <div className="sticky top-[57px] flex max-h-[calc(100vh-57px)] items-center justify-center min-[1060px]:h-[calc(100vh-57px)]">
           {frame && (
             <img
               src={frame}

@@ -347,9 +347,7 @@ pub async fn sound_file(app: State<'_, App>, id: String) -> AppResult<String> {
     let audio = pipeline::audio_path(&app.queue.library.work_dir(&id));
     let source = app.queue.library.recording(&id).await?.source_path;
     blocking(move || {
-        if !audio.exists() {
-            waveform::extract_audio(Path::new(&source), &audio)?;
-        }
+        waveform::ensure_audio(Path::new(&source), &audio)?;
         Ok(audio.to_string_lossy().into_owned())
     })
     .await
@@ -365,11 +363,8 @@ pub async fn loudness(app: State<'_, App>, id: String) -> AppResult<tauri::ipc::
         let file = pipeline::loudness_path(&work);
         if !file.exists() {
             let audio = pipeline::audio_path(&work);
-            if !audio.exists() {
-                waveform::extract_audio(Path::new(&source), &audio)?;
-            }
-            let l = waveform::loudness(&waveform::read_samples(&audio)?);
-            std::fs::write(&file, l)?;
+            waveform::ensure_audio(Path::new(&source), &audio)?;
+            waveform::ensure_loudness(&audio, &file)?;
         }
         Ok(std::fs::read(file)?)
     })

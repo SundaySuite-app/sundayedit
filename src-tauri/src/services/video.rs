@@ -114,12 +114,21 @@ pub struct VideoMetadata {
     pub kind: MediaKind,
 }
 
+/// A program to run in the background. On Windows it would otherwise flash a console window.
+pub fn program(path: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(path);
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    c
+}
+
 /// Probe a media file's metadata via ffprobe.
 pub fn probe(path: &Path) -> AppResult<VideoMetadata> {
     if !path.exists() {
         return Err(AppError::VideoMissing(path.to_string_lossy().to_string()));
     }
-    let output = Command::new(ffprobe_path())
+    let output = program(ffprobe_path())
         .args([
             "-v",
             "quiet",

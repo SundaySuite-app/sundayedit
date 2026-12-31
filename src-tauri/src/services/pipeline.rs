@@ -119,11 +119,9 @@ pub fn run(job: &Job, on: &dyn Fn(Update)) -> AppResult<Done> {
     let source = Path::new(&r.source_path);
     let meta = video::probe(source)?;
     let audio = audio_path(&job.work);
-    if !audio.exists() {
-        waveform::extract_audio(source, &audio)?;
-    }
+    waveform::ensure_audio(source, &audio)?;
+    waveform::ensure_loudness(&audio, &loudness_path(&job.work))?;
     let pcm = waveform::read_samples(&audio)?;
-    std::fs::write(loudness_path(&job.work), waveform::loudness(&pcm))?;
 
     let (first, second, turns) = listen(job, &pcm, on)?;
 
