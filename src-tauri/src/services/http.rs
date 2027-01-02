@@ -14,7 +14,11 @@ use std::time::Duration;
 /// Idempotent: a provider that is already installed (ours or the updater's) wins.
 pub fn ensure_rustls_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // Deprecated for lacking post-quantum key exchange. The other provider, aws-lc, is a
+        // second C library beside the ring the updater already brings (see Cargo.toml).
+        #[allow(deprecated)]
+        let ring = rustls::crypto::ring::default_provider();
+        let _ = ring.install_default();
     }
 }
 

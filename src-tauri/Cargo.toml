@@ -45,7 +45,7 @@ hound = "3.5"      # WAV reader for waveform peak computation
 regex = "1"
 
 # Phase 6.1 — DOCX export is an OOXML zip; we hand-build a minimal valid one.
-zip = { version = "8", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Free disk space, before a big download
 fs4 = "0.13"
