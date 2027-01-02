@@ -19,7 +19,13 @@ import { chooseFolder } from "@/lib/files";
 import { folderOf, shortFolder } from "@/lib/format";
 import { useT } from "@/lib/i18n";
 import { api } from "@/lib/ipc";
-import { openPlaces, tooFast, translationRows } from "@/lib/project";
+import {
+  captionText,
+  openPlaces,
+  tooFast,
+  tooLong,
+  translationRows,
+} from "@/lib/project";
 
 const FORMATS: { id: ExportFormat; icon: IconName }[] = [
   { id: "srt", icon: "subs" },
@@ -66,6 +72,15 @@ export function Export({ project }: { project: Project }) {
   const fast = project.captions.filter((c) =>
     tooFast(c, project.language),
   ).length;
+  const long = chosen.some((f) => f === "srt" || f === "vtt")
+    ? wanted
+        .flatMap((l) =>
+          l === project.language
+            ? project.captions.map(captionText)
+            : translationRows(project, l).map((r) => r.text),
+        )
+        .filter(tooLong).length
+    : 0;
 
   const request: ExportRequest = {
     folder,
@@ -93,7 +108,7 @@ export function Export({ project }: { project: Project }) {
     <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-6 p-8">
       <div>
         <h1 className="text-[32px] leading-tight font-bold">{t("export")}</h1>
-        {(unsure > 0 || fast > 0) && (
+        {(unsure > 0 || fast > 0 || long > 0) && (
           <div className="rounded-box border-doubt bg-doubt/10 mt-4 flex flex-wrap items-center gap-x-6 gap-y-2.5 border px-4 py-3 text-lg">
             {unsure > 0 && (
               <span className="inline-flex items-center gap-3">
@@ -105,6 +120,12 @@ export function Export({ project }: { project: Project }) {
               <span className="inline-flex items-center gap-3">
                 <Dot icon="bang" tone="error" size={28} />
                 {t("linesFast", { n: fast })}
+              </span>
+            )}
+            {long > 0 && (
+              <span className="inline-flex items-center gap-3">
+                <Dot icon="bang" tone="error" size={28} />
+                {t("linesLong", { n: long })}
               </span>
             )}
             <Button

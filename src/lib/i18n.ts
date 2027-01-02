@@ -459,6 +459,16 @@ const texts = {
     ["1 linje går for fort", "{n} linjer går for fort"],
     ["1 line is too fast", "{n} lines are too fast"],
   ],
+  linesLong: [
+    [
+      "1 tekst får mer enn 42 tegn på en linje i SRT og VTT",
+      "{n} tekster får mer enn 42 tegn på en linje i SRT og VTT",
+    ],
+    [
+      "1 caption gets more than 42 characters on a line in SRT and VTT",
+      "{n} captions get more than 42 characters on a line in SRT and VTT",
+    ],
+  ],
   lookFirst: ["Se på dem først", "Look at them first"],
   language: ["Språk", "Language"],
   allLanguages: ["Alle, i hver sin fil", "All, one file each"],

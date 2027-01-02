@@ -11,6 +11,8 @@ import {
   speakerName,
   speed,
   tooFast,
+  tooLong,
+  twoLines,
   splitAt,
   translationRows,
   writeLine,
@@ -148,5 +150,27 @@ describe("translation", () => {
       text: "line b",
       status: "translated",
     });
+  });
+});
+
+// The same cases as `services/export.rs`.
+describe("lines in a subtitle file", () => {
+  it("are split as the engine splits them", () => {
+    expect(
+      twoLines(
+        "Jeg møtte en gang en mann på Grorud som sa til meg at det var seint.",
+      ),
+    ).toEqual([
+      "Jeg møtte en gang en mann på Grorud",
+      "som sa til meg at det var seint.",
+    ]);
+    expect(twoLines("Hei.")).toEqual(["Hei."]);
+  });
+
+  it("are too long past two lines of 42", () => {
+    expect(tooLong("a".repeat(42))).toBe(false);
+    expect(tooLong("a".repeat(43))).toBe(true);
+    expect(tooLong(`${"ab ".repeat(27)}ab`)).toBe(false);
+    expect(tooLong(`${"ab ".repeat(29)}ab`)).toBe(true);
   });
 });

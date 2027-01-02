@@ -250,3 +250,22 @@ test("a failed check at startup says nothing", async ({ page }) => {
   await expect(page.getByText("er klar")).toHaveCount(0);
   expect((await called(page, "plugin:updater|check")).length).toBe(1);
 });
+
+test("export warns about a text too long for two lines", async ({ page }) => {
+  await useBackend(page);
+  await page.goto("/");
+  await button(page, "Svar").click();
+  await step(page, "Rett").click();
+  const lines = page.getByRole("listitem");
+  await lines.filter({ hasText: "Takk. Jeg vil begynne" }).click();
+  await page
+    .getByLabel("Tekst", { exact: true })
+    .fill("og så videre ".repeat(8));
+  await expect(
+    lines.filter({ hasText: "og så videre og så videre" }),
+  ).toHaveCount(1);
+  await step(page, "Eksporter").click();
+  await expect(
+    page.getByText("1 tekst får mer enn 42 tegn på en linje i SRT og VTT"),
+  ).toBeVisible();
+});

@@ -19,6 +19,32 @@ export const speed = (c: Caption) =>
     captionText(c).length / Math.max(0.001, (c.end_ms - c.start_ms) / 1000),
   );
 
+/** The longest line in SRT and VTT, as in `services/export.rs`. */
+const LINE_CHARS = 42;
+
+/** The lines a text gets in SRT and VTT: two of about the same length. Mirrors `two_lines`
+ * in `services/export.rs`, so the warning is about what is written. */
+export function twoLines(text: string): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const chars = (s: string) => [...s].length;
+  const n = chars(text);
+  if (n <= LINE_CHARS || words.length < 2) return [words.join(" ")];
+  let at = 1;
+  let best = Infinity;
+  let top = 0;
+  for (let i = 1; i < words.length; i++) {
+    top += chars(words[i - 1]) + (i > 1 ? 1 : 0);
+    const bottom = Math.max(0, n - top - 1);
+    const cost = Math.abs(top - bottom) * 2 + (top < bottom ? 1 : 0);
+    if (cost < best) [at, best] = [i, cost];
+  }
+  return [words.slice(0, at).join(" "), words.slice(at).join(" ")];
+}
+
+/** Too long for two lines in a subtitle file. */
+export const tooLong = (text: string) =>
+  twoLines(text).some((line) => [...line].length > LINE_CHARS);
+
 /** Place id → its question. One question can be about many places. */
 export type Places = Map<string, Question>;
 
