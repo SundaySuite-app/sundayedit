@@ -4,15 +4,22 @@
 //! were measured. A download goes to a `.part` file and only gets its real name once the
 //! checksum matches, so a half or altered file can never be used.
 
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::error::{AppError, AppResult};
+use crate::services::cancelled;
+
+/// A download that gets no data for this long has failed. Not a limit on the total time.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+const MISMATCH: &str = "the downloaded model does not match its checksum";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
@@ -421,11 +428,8 @@ async fn fetch(
     };
     std::fs::create_dir_all(target.parent().unwrap_or(models))?;
     let part = part_path(&target);
-    let result = fetch_to(s, &part, cancel, &mut progress).await;
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&part);
-        return Err(e);
-    }
+    let client = crate::services::http::download_client(IDLE_TIMEOUT).map_err(net)?;
+    fetch_to(&client, s, &part, cancel, &mut progress).await?;
     match s.target {
         Target::File(_) => std::fs::rename(&part, &target)?,
         Target::Archive(dir, files) => {
@@ -441,36 +445,134 @@ async fn fetch(
     Ok(())
 }
 
+fn net(e: reqwest::Error) -> AppError {
+    AppError::Network(e.to_string())
+}
+
+/// Fetch `s` into `part` and check it. A transfer that is cut off or cancelled leaves what
+/// has come, to go on from next time; anything else removes it.
 async fn fetch_to(
+    client: &reqwest::Client,
     s: &Source,
     part: &Path,
     cancel: &AtomicBool,
     progress: &mut impl FnMut(u64),
 ) -> AppResult<()> {
-    let net = |e: reqwest::Error| AppError::Network(e.to_string());
-    let mut resp = crate::services::http::client()
-        .get(s.url)
-        .send()
+    let result = transfer(client, s, part, cancel, progress)
         .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(net)?;
-    let mut file = std::fs::File::create(part)?;
+        .and_then(|got| check(&got, s.sha256));
+    let keep = match &result {
+        Err(AppError::Cancelled) => true,
+        // A mismatch counts as a network error, but those bytes are no good.
+        Err(AppError::Network(m)) => m != MISMATCH,
+        _ => false,
+    };
+    if result.is_err() && !keep {
+        let _ = std::fs::remove_file(part);
+    }
+    result
+}
+
+/// What is already in `part`: how much, and the checksum so far.
+fn already(part: &Path, cancel: &AtomicBool) -> AppResult<(u64, Sha256)> {
     let mut hash = Sha256::new();
-    let mut n = 0u64;
-    while let Some(bytes) = resp.chunk().await.map_err(net)? {
+    let mut n = 0;
+    let mut file = match std::fs::File::open(part) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((0, hash)),
+        Err(e) => return Err(e.into()),
+    };
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
         if cancel.load(Ordering::Relaxed) {
             return Err(AppError::Cancelled);
         }
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            return Ok((n, hash));
+        }
+        hash.update(&buf[..read]);
+        n += read as u64;
+    }
+}
+
+/// Ask for `url` from byte `from`. Gives up as soon as `cancel` is set.
+async fn request(
+    client: &reqwest::Client,
+    url: &str,
+    from: u64,
+    cancel: &AtomicBool,
+) -> AppResult<reqwest::Response> {
+    let mut get = client.get(url);
+    if from > 0 {
+        get = get.header(reqwest::header::RANGE, format!("bytes={from}-"));
+    }
+    tokio::select! {
+        r = get.send() => r.map_err(net),
+        () = cancelled(cancel) => Err(AppError::Cancelled),
+    }
+}
+
+/// True if the answer is the rest of the file from byte `from`.
+fn continues(resp: &reqwest::Response, from: u64) -> bool {
+    resp.status() == reqwest::StatusCode::PARTIAL_CONTENT
+        && resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.starts_with(&format!("bytes {from}-")))
+}
+
+/// Get the bytes that are missing and return the checksum of the whole file.
+async fn transfer(
+    client: &reqwest::Client,
+    s: &Source,
+    part: &Path,
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(u64),
+) -> AppResult<String> {
+    let (mut n, mut hash) = tokio::task::block_in_place(|| already(part, cancel))?;
+    if n == s.bytes {
+        return Ok(hex(&hash.finalize()));
+    }
+    if n > s.bytes {
+        (n, hash) = (0, Sha256::new());
+    }
+    let mut resp = request(client, s.url, n, cancel).await?;
+    // A server that will not go on from there: take the whole file.
+    if n > 0 && !continues(&resp, n) {
+        if resp.status() != reqwest::StatusCode::OK {
+            resp = request(client, s.url, 0, cancel).await?;
+        }
+        (n, hash) = (0, Sha256::new());
+    }
+    let mut resp = resp.error_for_status().map_err(net)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(n == 0)
+        .open(part)?;
+    file.seek(SeekFrom::Start(n))?;
+    progress(n);
+    loop {
+        let chunk = tokio::select! {
+            c = resp.chunk() => c.map_err(net)?,
+            () = cancelled(cancel) => return Err(AppError::Cancelled),
+        };
+        let Some(bytes) = chunk else { break };
         n += bytes.len() as u64;
         if n > s.bytes {
-            break; // Not the file we pinned; the checksum below says so.
+            break; // Not the file we pinned; the checksum says so.
         }
         file.write_all(&bytes)?;
         hash.update(&bytes);
         progress(n);
     }
     file.sync_all()?;
-    check(&hex(&hash.finalize()), s.sha256)
+    if n < s.bytes {
+        return Err(AppError::Network("the download stopped short".into()));
+    }
+    Ok(hex(&hash.finalize()))
 }
 
 /// Unpack exactly the `wanted` files from a .tar.bz2 into `dir`, whatever folder they lie in
@@ -526,9 +628,7 @@ fn check(got: &str, want: &str) -> AppResult<()> {
     if got == want {
         Ok(())
     } else {
-        Err(AppError::Network(
-            "the downloaded model does not match its checksum".into(),
-        ))
+        Err(AppError::Network(MISMATCH.into()))
     }
 }
 
@@ -617,5 +717,122 @@ mod tests {
         assert!(!out.join("a.txt").exists());
         archive(&a, "folder/b.txt", b"hello");
         assert!(unpack(&a, &out, HELLO).is_err());
+    }
+
+    // ── A server to download from ──
+
+    use std::io::BufRead;
+    use std::net::{TcpListener, TcpStream};
+
+    const BODY: &str = "hello";
+    const SUM: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+
+    /// Answer each connection with `reply`, given the Range header of the request.
+    fn serve(reply: impl Fn(Option<String>, &mut TcpStream) + Send + 'static) -> Source {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/file", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+                let mut range = None;
+                while let Some(Ok(line)) = lines.next() {
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(r) = line.to_lowercase().strip_prefix("range: ") {
+                        range = Some(r.to_string());
+                    }
+                }
+                reply(range, &mut stream);
+            }
+        });
+        Source {
+            url: Box::leak(url.into_boxed_str()),
+            bytes: 5,
+            sha256: SUM,
+            target: Target::File("file"),
+        }
+    }
+
+    fn answer(stream: &mut TcpStream, status: &str, headers: &str, length: usize, body: &str) {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\n{headers}content-length: {length}\r\nconnection: close\r\n\r\n{body}"
+        );
+    }
+
+    async fn get(s: &Source, part: &Path, cancel: &AtomicBool) -> AppResult<()> {
+        let client = crate::services::http::download_client(Duration::from_millis(300)).unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            fetch_to(&client, s, part, cancel, &mut |_| {}),
+        )
+        .await
+        .expect("the download hangs")
+    }
+
+    /// Sends two bytes and then nothing, keeping the connection open.
+    fn quiet() -> Source {
+        serve(|_, stream| {
+            answer(stream, "200 OK", "", 5, "he");
+            std::thread::sleep(Duration::from_secs(20));
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_that_goes_quiet_is_given_up_on_and_what_came_is_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let part = d.path().join("file.part");
+        let e = get(&quiet(), &part, &AtomicBool::new(false)).await;
+        assert!(matches!(e, Err(AppError::Network(_))), "{e:?}");
+        assert_eq!(std::fs::read(&part).unwrap(), b"he");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn cancel_works_while_nothing_comes() {
+        let d = tempfile::tempdir().unwrap();
+        let part = d.path().join("file.part");
+        let s = quiet();
+        let cancel = AtomicBool::new(false);
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            cancel.store(true, Ordering::Relaxed);
+        };
+        let (e, ()) = tokio::join!(get(&s, &part, &cancel), stop);
+        assert!(matches!(e, Err(AppError::Cancelled)), "{e:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_download_goes_on_where_it_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        let part = d.path().join("file.part");
+        std::fs::write(&part, "he").unwrap();
+        let s = serve(|range, stream| {
+            assert_eq!(range.as_deref(), Some("bytes=2-"));
+            let headers = "content-range: bytes 2-4/5\r\n";
+            answer(stream, "206 Partial Content", headers, 3, "llo");
+        });
+        get(&s, &part, &AtomicBool::new(false)).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&part).unwrap(), BODY);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_server_without_ranges_sends_the_whole_file_again() {
+        let d = tempfile::tempdir().unwrap();
+        let part = d.path().join("file.part");
+        std::fs::write(&part, "xx").unwrap();
+        let s = serve(|_, stream| answer(stream, "200 OK", "", 5, BODY));
+        get(&s, &part, &AtomicBool::new(false)).await.unwrap();
+        assert_eq!(std::fs::read_to_string(&part).unwrap(), BODY);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wrong_checksum_removes_the_part() {
+        let d = tempfile::tempdir().unwrap();
+        let part = d.path().join("file.part");
+        let s = serve(|_, stream| answer(stream, "200 OK", "", 5, "HELLO"));
+        assert!(get(&s, &part, &AtomicBool::new(false)).await.is_err());
+        assert!(!part.exists());
     }
 }
