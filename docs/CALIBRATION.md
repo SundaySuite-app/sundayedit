@@ -1,6 +1,6 @@
 # How good is it at finding its own mistakes?
 
-Measured on 31 December 2026, on eleven English conversations of four to seven minutes each: two people on a sofa, good microphones, many names. An M1 Pro. The program is `src-tauri/examples/bevis`; the recordings are private and not in the repository.
+Measured first on 31 December 2026, on eleven English conversations of four to seven minutes each: two people on a sofa, good microphones, many names. An M1 Pro. The program is `src-tauri/examples/bevis`; the recordings are private and not in the repository.
 
 ## What was compared with what
 
@@ -23,9 +23,45 @@ A person also listened to nine short clips without seeing the answers. Of five p
 
 So: read the captions through before publishing. The questions shorten the work; they do not replace it.
 
+## More recordings, 2 January 2027
+
+Nine more videos from the same kind of sofa conversation, none seen before and no rule changed: eight English (95 minutes, 16 697 words) and one Norwegian (13 minutes). Each had a word list of two to four names taken from its file name.
+
+|                                                     | Eight English videos  | One Norwegian video |
+| --------------------------------------------------- | --------------------- | ------------------- |
+| Words that differ                                   | 2359 of 16 697 (14 %) | 731 of 1923 (38 %)  |
+| Questions about a place that differs                | 77 of 111 (69 %)      | 14 of 15            |
+| Differing places that are asked about or underlined | 501 of 1143 (44 %)    | 172 of 305 (56 %)   |
+
+### Why the second number stays near 45 %
+
+We counted where the two models disagree with each other. Those are the only places the app can see, apart from words a model is unsure of.
+
+|                           | Places that differ from the captions | Of them, the two models also disagree |
+| ------------------------- | ------------------------------------ | ------------------------------------- |
+| Nine English videos, 2026 | 527                                  | 232 (44 %)                            |
+| Eight English videos      | 1229                                 | 575 (47 %)                            |
+| The Norwegian video       | 315                                  | 181 (57 %)                            |
+
+(Counted with a plainer word comparison than the table above, so the totals are a little different.)
+
+The app asks about or underlines nearly as many places as the models disagree on. The rest, about half, are places where both models wrote the same and the person who made the captions wrote something else: "jo", "og" and "and" taken out, "Brand Couch" written as one word, "funker" changed to "fungerer", and some letters misread when the captions were read out of the picture. A few are real mistakes that both models make alike. So **70 % cannot be reached against edited captions**, and this measure cannot say how many real mistakes go unmarked. Only an answer key corrected by ear can.
+
+### Norwegian: the first model leaves sentences out
+
+In the Norwegian video NB-Whisper wrote 1835 words where Pianissimo wrote 2440 and the finished captions have 1920. It does not only drop hesitations. In 36 places it left out five words or more that Pianissimo heard, 324 words in all, and the finished captions have about 300 words that NB-Whisper never wrote, such as a whole sentence introducing the guest. Pianissimo lacked about 40 of them. The gaps are spread through the recording and are not at the joins between the pieces of sound, so it is the model that shortens, not the way we cut.
+
+It also wrote wrong words where Pianissimo was right ("Det merkelige datamaskinen" for "Merkevareplattformen"), and got the name Deichman wrong in four ways. With the name in the word list, the four spellings became the first four questions, each offering the right one.
+
+English Whisper does the same more rarely: eight such gaps, 138 words, in a video of 23 minutes.
+
+Where words are missing the place is marked, and the other model's words are offered. But this is the text the user starts from, and typing sentences back in is the slowest kind of correction. NB-Whisper is also published in a verbatim version, which has not been tried.
+
+Swapping the two Norwegian models, so that Pianissimo gives the text, did not help against these captions: as many words differ, and three times as many words get marked (29 % against 9 %).
+
 ## Not measured
 
-- **Norwegian.** NB-Whisper and Pianissimo were chosen from what their makers publish. Nothing has been measured on our own recordings.
+- **Norwegian beyond one conversation.** One Bokmål video of 13 minutes is all that has been measured.
 - Nynorsk, dialects, sermons, one voice in a large room, poor sound, songs.
 - Translation. Three models were compared on a small sample and judged by reading.
 - Whether voices are told apart correctly.
