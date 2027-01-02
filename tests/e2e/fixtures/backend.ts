@@ -17,6 +17,8 @@ export interface Setup {
   /** Commands that fail, with the code they fail with. */
   fail?: Record<string, string>;
   language?: "no" | "en";
+  /** A newer version is out. */
+  update?: { version: string; body: string };
 }
 
 const clip = readFileSync(fileURLToPath(new URL("clip.webm", import.meta.url)));
@@ -594,7 +596,10 @@ function backend(setup: Setup) {
     "plugin:dialog|open": ({ options }) =>
       options.directory ? "/Filmer/Ny mappe" : ["/opptak/ungdomskveld.mov"],
     "plugin:opener|reveal_item_in_dir": () => null,
-    "plugin:updater|check": () => null,
+    "plugin:updater|check": () =>
+      setup.update
+        ? { rid: 1, currentVersion: "1.0.0", rawJson: {}, ...setup.update }
+        : null,
   };
 
   // ── What Tauri puts in the window ──

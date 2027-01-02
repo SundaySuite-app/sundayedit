@@ -214,3 +214,39 @@ test("when something is wrong, the app says what to do", async ({ page }) => {
   await button(page, "Opptak").click();
   await expect(page.getByRole("heading", { name: "Linje 1" })).toBeVisible();
 });
+
+test("a new version is told about at startup, and waits for the work", async ({
+  page,
+}) => {
+  await useBackend(page, {
+    update: { version: "1.2.0", body: "Dette er nytt i denne utgaven." },
+  });
+  await page.goto("/");
+  await expect(page.getByText("Versjon 1.2.0 er klar")).toBeVisible();
+  await expect(page.getByText("Dette er nytt i denne utgaven.")).toBeVisible();
+  const install = button(page, "Installer og start på nytt");
+  // One recording is being listened to.
+  await expect(install).toBeDisabled();
+  await emit(page, "queue", {
+    kind: "recording",
+    data: {
+      ...(await page.evaluate(async () => {
+        const w = window as never as {
+          __TAURI_INTERNALS__: { invoke: (c: string) => Promise<never[]> };
+        };
+        const all = await w.__TAURI_INTERNALS__.invoke("recordings");
+        return all.find((r: { id: string }) => r.id === "r3")!;
+      })),
+      state: "paused",
+    },
+  });
+  await expect(install).toBeEnabled();
+});
+
+test("a failed check at startup says nothing", async ({ page }) => {
+  await useBackend(page, { fail: { "plugin:updater|check": "network" } });
+  await page.goto("/");
+  await expect(button(page, "Legg til opptak")).toBeVisible();
+  await expect(page.getByText("er klar")).toHaveCount(0);
+  expect((await called(page, "plugin:updater|check")).length).toBe(1);
+});

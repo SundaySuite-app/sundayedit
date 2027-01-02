@@ -19,8 +19,9 @@ import { size } from "@/lib/format";
 import { useLang, useT, type Key } from "@/lib/i18n";
 import { api } from "@/lib/ipc";
 import { client } from "@/lib/queries";
-import { findUpdate, installAndRelaunch, type Update } from "@/lib/updater";
+import { findUpdate } from "@/lib/updater";
 import { DownloadBar } from "../models/DownloadBar";
+import { InstallUpdate, UpdateNotes } from "./Update";
 
 const COLORS: { icon: IconName; tone: Tone; name: Key; text: Key }[] = [
   { icon: "question", tone: "doubt", name: "yellow", text: "yellowText" },
@@ -205,47 +206,48 @@ function Packs() {
   );
 }
 
-type UpdateState = "idle" | "checking" | "newest" | "failed" | Update;
-
 function UpdateRow() {
   const t = useT();
-  const [state, setState] = useState<UpdateState>("idle");
+  const update = useApp((s) => s.update);
+  const [state, setState] = useState<"idle" | "checking" | "newest" | "failed">(
+    "idle",
+  );
   const version = useQuery({ queryKey: ["version"], queryFn: getVersion }).data;
   const check = async () => {
     setState("checking");
     try {
-      setState((await findUpdate()) ?? "newest");
+      const found = await findUpdate();
+      useApp.setState({ update: found });
+      setState(found ? "idle" : "newest");
     } catch {
       setState("failed");
     }
   };
   return (
-    <div className="flex flex-[1_1_300px] flex-wrap items-center justify-between gap-4">
-      <span role="status">
-        {state === "newest" ? (
-          <Tag icon="check" tone="done">
-            {t("newest")}
-          </Tag>
-        ) : state === "failed" ? (
-          t("updateFailed")
-        ) : typeof state === "object" ? (
-          t("updateFound", { x: state.version })
+    <div className="flex flex-[1_1_300px] flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <span role="status">
+          {update ? (
+            t("updateFound", { x: update.version })
+          ) : state === "newest" ? (
+            <Tag icon="check" tone="done">
+              {t("newest")}
+            </Tag>
+          ) : state === "failed" ? (
+            t("updateFailed")
+          ) : (
+            version && t("version", { x: version })
+          )}
+        </span>
+        {update ? (
+          <InstallUpdate update={update} />
         ) : (
-          version && t("version", { x: version })
+          <Button disabled={state === "checking"} onClick={() => void check()}>
+            {t("checkUpdate")}
+          </Button>
         )}
-      </span>
-      {typeof state === "object" ? (
-        <Button
-          kind="primary"
-          onClick={() => void attempt(() => installAndRelaunch(state))}
-        >
-          {t("updateNow")}
-        </Button>
-      ) : (
-        <Button disabled={state === "checking"} onClick={() => void check()}>
-          {t("checkUpdate")}
-        </Button>
-      )}
+      </div>
+      {update && <UpdateNotes update={update} />}
     </div>
   );
 }

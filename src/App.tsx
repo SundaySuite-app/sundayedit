@@ -13,6 +13,7 @@ import { Listening } from "./features/queue/Listening";
 import { NewRecording } from "./features/queue/NewRecording";
 import { Recordings } from "./features/queue/Recordings";
 import { SettingsView } from "./features/settings/SettingsView";
+import { UpdateNotice } from "./features/settings/Update";
 import { StyleView } from "./features/style/StyleView";
 import { TranslateView } from "./features/translate/TranslateView";
 import { WordLists } from "./features/wordlists/WordLists";
@@ -50,10 +51,17 @@ export function App() {
 
 function Screen({ view }: { view: View }) {
   if (view.name === "project") return <ProjectScreen view={view} />;
-  if (view.name === "welcome") return <Welcome />;
+  if (view.name === "welcome")
+    return (
+      <>
+        <UpdateNotice />
+        <Welcome />
+      </>
+    );
   return (
     <>
       <AppHeader view={view} />
+      {view.name === "recordings" && <UpdateNotice />}
       {view.name === "recordings" && <Recordings />}
       {view.name === "new" && <NewRecording view={view} />}
       {view.name === "listening" && <Listening id={view.id} />}

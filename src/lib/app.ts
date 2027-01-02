@@ -16,6 +16,7 @@ import { errorText, fileName } from "./format";
 import { setLang, t } from "./i18n";
 import { api, on, toError } from "./ipc";
 import { rewind } from "./player";
+import { findUpdate, relaunch, type Update } from "./updater";
 import {
   change,
   open as openInStore,
@@ -68,6 +69,8 @@ interface App {
   translating: Translating | null;
   exporting: { projectId: string; now: ExportProgress | null } | null;
   notice: Notice | null;
+  /** A newer version, found at startup or on request. */
+  update: Update | null;
 }
 
 export const useApp = create<App>(() => ({
@@ -84,6 +87,7 @@ export const useApp = create<App>(() => ({
   translating: null,
   exporting: null,
   notice: null,
+  update: null,
 }));
 
 const { getState: get, setState: set } = useApp;
@@ -336,6 +340,23 @@ export async function exportFiles(
   return files;
 }
 
+/** True while something is being done that a restart would cut off. */
+export const isBusy = (s: App) =>
+  !!(s.download || s.translating || s.exporting) ||
+  s.recordings.some((r) => r.state === "working");
+
+/** Download the new version and restart in it. Never while work is going on. */
+export async function installUpdate(update: Update) {
+  if (isBusy(get())) return;
+  await attempt(async () => {
+    await update.download();
+    // Something may have been started while it came.
+    if (isBusy(get()) || !(await save())) return;
+    await update.install();
+    await relaunch();
+  });
+}
+
 /** Load everything and start listening to the engine. */
 export async function start() {
   await Promise.all([
@@ -369,6 +390,10 @@ export async function start() {
       name: canListen || recordings.length ? "recordings" : "welcome",
     },
   });
+  // Quietly: without a network there is nothing to say.
+  void findUpdate()
+    .then((update) => update && set({ update }))
+    .catch(() => {});
 }
 
 async function fromLink(url: string) {

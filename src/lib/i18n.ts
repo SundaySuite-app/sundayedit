@@ -604,6 +604,12 @@ const texts = {
     "Could not check. Are you online?",
   ],
   updateNow: ["Installer og start på nytt", "Install and restart"],
+  updateInstalling: ["Installerer …", "Installing …"],
+  updateWaits: [
+    "Kan installeres når arbeidet er ferdig.",
+    "Can be installed when the work is done.",
+  ],
+  later: ["Senere", "Later"],
   colorsMean: ["Dette betyr fargene", "What the colours mean"],
   yellow: ["Gult", "Yellow"],
   yellowText: [

@@ -16,8 +16,15 @@ only you can provide.
    **draft** GitHub Release with the installers and `latest.json`.
 3. You review the draft and publish it.
 4. Installed apps check `https://github.com/richardfossland/sundayedit/releases/latest/download/latest.json`
-   on launch, verify the signature against the public key embedded in
-   `tauri.conf.json`, and offer the update (the in-app banner).
+   when they start (and from «Settings» on request), and show the version and the
+   release note on the recordings page. Installing waits until nothing is being
+   listened to, translated, exported or downloaded, and the signature is verified
+   against the public key embedded in `tauri.conf.json`. A check that fails at
+   startup says nothing.
+
+A tag with a hyphen (`v1.0.0-beta.1`) is published as a prerelease, and GitHub
+never counts a prerelease as «latest»: installed apps are not offered it, and a
+beta is not offered the next beta. Testers download those by hand.
 
 The updater **public** key is committed in `tauri.conf.json`
 (`plugins.updater.pubkey`). The matching **private** key was generated to
@@ -64,9 +71,9 @@ git push origin v0.2.0
 
 Watch the `release` workflow, then publish the draft Release it created.
 
-> First release: there is no `latest.json` yet, so `checkForUpdate()` simply
-> returns null in older builds — expected. Auto-update kicks in from the
-> release _after_ the first one.
+> First release: there is no `latest.json` yet, so the check fails and the app
+> says nothing at startup (in «Settings» it says it could not check). Auto-update
+> works from the release _after_ the first one.
 
 ## Regenerating the updater key with a password (optional, recommended)
 
