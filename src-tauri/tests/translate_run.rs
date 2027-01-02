@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 
 use sundayedit_lib::services::asr::packs::translation_model;
-use sundayedit_lib::services::llm::{Server, server_path};
+use sundayedit_lib::services::llm::{ChildSlot, Server, server_path};
 use sundayedit_lib::services::{project_file, translate};
 
 #[tokio::test]
@@ -20,16 +20,18 @@ async fn every_line_gets_a_translation_of_its_own() {
         .project;
     p.captions.truncate(30);
     let start = std::time::Instant::now();
+    let stop = AtomicBool::new(false);
     let server = Server::start(
         &server_path(None).unwrap(),
         &translation_model(&env("SE_MODELS")),
+        &ChildSlot::default(),
+        &stop,
     )
     .await
     .unwrap();
     println!("started in {:.1} s", start.elapsed().as_secs_f32());
     let out = Mutex::new(vec![]);
     let to = if p.language == "en" { "no" } else { "en" };
-    let stop = AtomicBool::new(false);
     translate::translate(&server, &p, to, None, &[], &stop, |l| {
         out.lock().unwrap().extend(l)
     })

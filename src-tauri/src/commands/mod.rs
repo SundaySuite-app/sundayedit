@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use crate::services::llm::ChildSlot;
 use crate::services::queue::Queue;
 
 pub mod account;
@@ -23,6 +24,8 @@ pub struct App {
     pub download: Job,
     pub export: Job,
     pub translation: Job,
+    /// The translation program while it runs.
+    pub llama: ChildSlot,
 }
 
 /// A job there can be only one of, which the user can stop.

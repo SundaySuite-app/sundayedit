@@ -48,7 +48,13 @@ pub async fn translate_project(
     names.extend(wordlists::names_in(
         project.context_description.as_deref().unwrap_or_default(),
     ));
-    let server = Server::start(&program, &packs::translation_model(&app.models)).await?;
+    let server = Server::start(
+        &program,
+        &packs::translation_model(&app.models),
+        &app.llama,
+        &cancel,
+    )
+    .await?;
     translate::translate(
         &server,
         &project,

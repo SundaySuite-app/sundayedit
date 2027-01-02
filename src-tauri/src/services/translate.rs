@@ -134,7 +134,7 @@ pub async fn translate(
         }
         let batch = &all[at..at + n];
         let r = request(batch, &all[at.saturating_sub(BEFORE)..at], from, to, names);
-        let answer = server.ask(&r.system, &r.user, r.schema).await?;
+        let answer = server.ask(&r.system, &r.user, r.schema, cancel).await?;
         on_lines(read(&answer, batch, to));
         at += n;
     }

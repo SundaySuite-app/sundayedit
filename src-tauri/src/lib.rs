@@ -63,6 +63,7 @@ pub fn run() {
                 download: Default::default(),
                 export: Default::default(),
                 translation: Default::default(),
+                llama: Default::default(),
             });
             #[cfg(desktop)]
             {
@@ -145,6 +146,8 @@ pub fn run() {
 fn stop_everything(app: &App) {
     let jobs = [&app.export, &app.translation, &app.download];
     jobs.iter().for_each(|j| j.stop());
+    // Not left to the translation to notice: the process is gone before the app is.
+    app.llama.kill();
     for _ in 0..40 {
         if !jobs.iter().any(|j| j.is_busy()) {
             return;

@@ -23,3 +23,12 @@ pub mod video;
 pub mod voices;
 pub mod waveform;
 pub mod wordlists;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Resolves once `flag` is set. To race against a wait that may not end on its own.
+pub async fn cancelled(flag: &AtomicBool) {
+    while !flag.load(Ordering::Relaxed) {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
