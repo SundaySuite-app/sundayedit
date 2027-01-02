@@ -16,8 +16,10 @@ dev@sundaysuite.app if GitHub is not your thing.
 - **Test & report** — use it on an ordinary Sunday or an ordinary Monday morning, and
   tell us where it stumbled.
 - **Write code** — open an issue to say hello first, then send a pull request.
-- **Translate** — Norwegian Bokmal and Nynorsk are first-class here, and more languages
-  are very welcome. Translation files are friendly territory for a first contribution.
+- **Language** — the interface is in Norwegian (Bokmål) and English only, and all of it
+  is in one file, `src/lib/i18n.ts`, side by side. Better wording in either is very
+  welcome and friendly territory for a first contribution. More interface languages were
+  left out on purpose (see ADR-016 in `docs/DECISIONS.md`).
 - **Design** — icons, layouts, the feel of a screen in a dark room.
 - **Improve the docs** — the guides on sundaysuite.app are written for volunteers, not
   developers. If one confused you, that is a bug.

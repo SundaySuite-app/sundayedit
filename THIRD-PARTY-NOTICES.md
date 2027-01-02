@@ -36,6 +36,76 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+#### Libraries beside `llama-server` on Windows
+
+The Windows release also holds DLLs, and the app ships the ones it finds there:
+
+- `llama*.dll`, `ggml*.dll` and `mtmd.dll`: parts of llama.cpp and ggml, under the licence above.
+- `libomp.dll`: the LLVM OpenMP runtime, Apache License 2.0 with LLVM Exceptions
+  (<https://github.com/llvm/llvm-project/blob/llvmorg-22.1.8/openmp/LICENSE.TXT>). Its licence
+  file, `LICENSE-LLVM-OpenMP`, lies next to it in the app.
+
+### whisper.cpp
+
+The first listener, built into the app from the source in the `whisper-rs-sys` crate
+(whisper.cpp 1.8.3, with its copy of ggml). The Rust bindings, `whisper-rs`, are in the
+public domain (Unlicense). <https://github.com/ggml-org/whisper.cpp>
+
+```
+MIT License
+
+Copyright (c) 2023-2024 The ggml authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### ONNX Runtime
+
+Runs the second listener and tells voices apart. Version 1.31.0, linked into the app from the
+prebuilt library the `ort-sys` crate fetches; not in the build for Intel Macs.
+<https://github.com/microsoft/onnxruntime>, whose own third-party notices are in
+<https://github.com/microsoft/onnxruntime/blob/v1.31.0/ThirdPartyNotices.txt>.
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### ffmpeg / ffprobe
 
 SundayEdit bundles `ffmpeg`/`ffprobe` as Tauri sidecar binaries (not vendored
