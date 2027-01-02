@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use sundayedit_lib::model::QuestionKind;
 use sundayedit_lib::services::library::{
     Library, Recording, RecordingSettings, RecordingState, Step,
 };
@@ -96,6 +97,14 @@ async fn from_recording_to_questions_with_a_pause_on_the_way() {
         "{} captions, {} speakers",
         p.captions.len(),
         p.speakers.len()
+    );
+    let filled = p
+        .questions
+        .iter()
+        .filter(|q| q.kind == QuestionKind::Filled);
+    println!(
+        "{} places filled in from the second listener",
+        filled.count()
     );
     for q in p.questions.iter().filter(|q| q.asked) {
         let o: Vec<&str> = q.options.iter().map(|o| o.text.as_str()).collect();

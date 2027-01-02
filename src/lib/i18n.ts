@@ -246,6 +246,7 @@ const texts = {
   q_unclear: ["Hva sier taleren her?", "What is said here?"],
   q_missing: ["Blir det sagt noe her?", "Is something said here?"],
   q_spelling: ["Hvordan skrives dette?", "How is this spelled?"],
+  q_filled: ["Blir dette sagt her?", "Is this said here?"],
   k_word: ["Ord", "Word"],
   k_name: ["Navn", "Name"],
   k_number: ["Tall", "Number"],
@@ -253,6 +254,7 @@ const texts = {
   k_unclear: ["Utydelig", "Unclear"],
   k_missing: ["Mangler", "Missing"],
   k_spelling: ["Skrivemåte", "Spelling"],
+  k_filled: ["Satt inn", "Filled in"],
   own_word: ["Eller skriv det selv", "Or write it yourself"],
   own_name: ["Eller skriv navnet selv", "Or write the name yourself"],
   own_speaker: ["Skriv navnet", "Write the name"],
@@ -351,9 +353,18 @@ const texts = {
     "Put the cursor in the text where the line should split.",
   ],
   underlinedMeans: [
-    "Ord med gul strek under er litt usikre. Klikk på et gult ord for å se hva det kan være.",
-    "Words underlined in yellow are slightly unsure. Click a yellow word to see what it could be.",
+    "Ord med gul strek under er litt usikre. Klikk på et gult ord for å se hva det kan være. Stiplet strek betyr at ordene er satt inn: klikk for å ta dem ut.",
+    "Words underlined in yellow are slightly unsure. Click a yellow word to see what it could be. A dashed line means the words were filled in: click to take them out.",
   ],
+  filledIn: [
+    "Satt inn fra den andre lyttingen",
+    "Filled in from the second listening",
+  ],
+  filledWhy: [
+    "Den første lyttingen hoppet over dette. Ordene er satt inn fra den andre.",
+    "The first listening skipped this. The words were filled in from the second.",
+  ],
+  takeOut: ["Ta ut", "Take out"],
 
   // Style
   styleTitle: ["Slik ser tekstingen ut", "How the captions look"],

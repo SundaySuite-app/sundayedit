@@ -342,6 +342,12 @@ function Words({
           {text}
         </DoubtButton>,
       );
+    else if (q?.kind === "filled")
+      out.push(
+        <FilledButton key={i} open={open === q.id} q={q} onOpen={onOpen}>
+          {text}
+        </FilledButton>,
+      );
     else if (q)
       out.push(
         <span
@@ -384,6 +390,41 @@ function DoubtButton({
   );
 }
 
+/** Words put in from the second listener. A span, so a whole sentence wraps like text. */
+function FilledButton({
+  q,
+  open,
+  onOpen,
+  children,
+}: {
+  q: Question;
+  open: boolean;
+  onOpen: (q: Question) => void;
+  children: ReactNode;
+}) {
+  const t = useT();
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      title={t("filledIn")}
+      onClick={(e) => {
+        e.stopPropagation();
+        onOpen(q);
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        onOpen(q);
+      }}
+      className={`decoration-doubt cursor-pointer underline decoration-dashed decoration-2 underline-offset-4 ${open ? "bg-raised" : ""}`}
+    >
+      {children}
+    </span>
+  );
+}
+
 function Options({
   question: q,
   onDone,
@@ -397,6 +438,18 @@ function Options({
       await change((p) => api.answer(p, q.id, text));
       onDone();
     });
+  if (q.kind === "filled")
+    return (
+      <div className="flex flex-[1_1_100%] flex-wrap items-center gap-2 pt-1.5 pb-2.5 pl-[260px]">
+        <span className="text-muted basis-full">{t("filledWhy")}</span>
+        <Button className="bg-ground" onClick={() => pick(q.text)}>
+          {t("keepAsIs")}
+        </Button>
+        <Button className="bg-ground" onClick={() => pick("")}>
+          {t("takeOut")}
+        </Button>
+      </div>
+    );
   return (
     <div className="flex flex-[1_1_100%] flex-wrap items-center gap-2 pt-1.5 pb-2.5 pl-[260px]">
       {q.options.map((o) => (

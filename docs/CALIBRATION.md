@@ -64,9 +64,35 @@ Where words are missing the place is marked, and the other model's words are off
 | Pianissimo as the text                                             | 2440          | 159  | 42      | 562      | 763    |
 | As shipped, with gaps of five words or more filled from Pianissimo | 2166          | 179  | 136     | 382      | 697    |
 
-So the verbatim model is not the answer. Filling the long gaps from the other model is the only thing that lowered the total, and it more than halves what has to be typed in. The same on the seventeen English videos, with gaps of six words or more, changed little: 2428 words to change became 2339 in the eight new ones, and 902 became 905 in the nine earlier ones. This is worked out from the two transcripts, not built into the app, and rests on one Norwegian video.
+So the verbatim model is not the answer. Filling the long gaps from the other model is the only thing that lowered the total, and it more than halves what has to be typed in. That table was worked out from the two transcripts. The app now does it, and what it does is measured under "Gaps filled from the second model" below.
 
 Swapping the two Norwegian models, so that Pianissimo gives the text, did not help against these captions: as many words differ, and three times as many words get marked (29 % against 9 %).
+
+## Gaps filled from the second model
+
+Since 2 January 2027 the app fills a gap itself: where the second model heard at least six words more than the first, and the first wrote at most three words of its own there, the second model's words are put into the text (`services/doubt/gaps.rs`). The first model's own words all stay. A filled place is underlined with a dashed line and is not asked about; one click takes the words out again.
+
+Measured on the stored transcripts of the same videos, with the program the app uses. "Words that differ" is against the finished captions, as in the tables above.
+
+|                                                     | Nine English videos, 2026 | Eight English videos | The Norwegian video |
+| --------------------------------------------------- | ------------------------- | -------------------- | ------------------- |
+| Places filled                                       | 6                         | 20                   | 30                  |
+| Words put in                                        | 63                        | 217                  | 284                 |
+| Words that differ, before                           | 861 of 8159               | 2359 of 16 697       | 731 of 1923         |
+| Words that differ, with gaps filled                 | 867                       | 2231                 | 674                 |
+| Questions about a place that differs, before        | 54 of 86                  | 77 of 111            | 14 of 15            |
+| Questions about a place that differs, filled        | 54 of 86                  | 76 of 110            | 14 of 15            |
+| Differing places asked about or underlined, before  | 217 of 480 (45 %)         | 501 of 1143 (44 %)   | 172 of 305 (56 %)   |
+| Differing places asked about or underlined, filled  | 222 of 485 (46 %)         | 514 of 1159 (44 %)   | 193 of 329 (59 %)   |
+| Share of the words that are marked, before → filled | 5.8 % → 6.6 %             | 4.8 % → 6.1 %        | 9.1 % → 21.3 %      |
+
+What this says and does not say:
+
+- **Norwegian gains most**, as expected: 57 fewer words differ, and the sentences that were missing are there to read. About an eighth of the text is then marked as filled in (284 of 2119 words).
+- **English gains where Whisper skipped**, mostly in one long video (935 words that differ became 822). In four of the seventeen videos the total rose by one to six words, because the second model writes stutters the captions do not have: "in the in the in the".
+- **The limit of six words was chosen on these same videos**, so this is not a test on untouched recordings. It rests on one Norwegian video.
+- The doubt rules see the first model's own words only, so the questions are the same as before in all but one video.
+- **Times.** Whisper spreads its word times across a sentence it skips, so the words before a gap were up to two seconds late and the words put in had no room. Around a filled place the first model's words now take the second model's times. After that none of the 564 words put in was left with less than 30 ms. Whether the captions then come at the right moment has not been measured against anything.
 
 ## Not measured
 

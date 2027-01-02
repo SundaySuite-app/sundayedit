@@ -545,3 +545,19 @@ There is no llama.cpp build for Intel Macs, so there is no translation there. Th
 **Status:** Accepted (2026-12-31)
 
 `llama-server` and the interface's CSS both need it. Before this the app said 10.15.
+
+## ADR-021 — Sentences the first listener skipped are filled in
+
+**Status:** Accepted (2027-01-02), decided by Richard
+
+NB-Whisper leaves whole sentences out: 36 gaps of five words or more in a Norwegian conversation of 13 minutes. Typing sentences back in is the slowest kind of correction, and a verbatim model was worse in every other way (`docs/CALIBRATION.md`). So where the second listener heard at least six words more than the first, and the first wrote at most three words there, the second listener's words are put into the text before the user sees it (`services/doubt/gaps.rs`).
+
+This bends the rule that the AI never changes a word on its own, so it is held tight:
+
+- Words are only added. Nothing the first listener wrote is changed or removed.
+- Every filled place is marked with a dashed line, says where the words came from, and is taken out with one click, which is one undo step.
+- Filled places are not asked about. A recording can have dozens, and they would push out the questions about names and numbers.
+- The doubt rules look at the first listener's own words only, as they were tuned to.
+- Around a filled place the first listener's words take the second listener's times. Whisper had spread them across the sentence it skipped, up to two seconds late.
+
+Cost: the second listener writes stutters that finished captions do not have, so a few English videos got a handful more words to remove. About an eighth of the Norwegian text was marked as filled in.

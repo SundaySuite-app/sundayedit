@@ -2,15 +2,18 @@
 //!
 //! Two independent models listen to the same audio. Where they disagree, where the first one
 //! was unsure, and where a word sounds like something in the user's word list, there is doubt.
-//! Everything here is pure and none of it changes the text: doubt becomes a question
-//! (`services::questions`) or a mark in the editor, never an edit.
+//! Everything here is pure. Doubt becomes a question (`services::questions`) or a mark in the
+//! editor, never an edit. The one exception is `gaps`: a sentence the first listener skipped is
+//! put in from the second, and marked. None of the first listener's own words change.
 //!
 //!   - `text`    — normalisation, alignment, phonetic keys
 //!   - `signals` — the rules, their scores, and grouping of repeated cases
+//!   - `gaps`    — filling what the first listener left out
 //!
 //! The rules and weights were frozen before they were measured on untouched recordings; see
 //! `docs/CALIBRATION.md`.
 
+pub mod gaps;
 pub mod signals;
 pub mod text;
 

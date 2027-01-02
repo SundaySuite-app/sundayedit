@@ -3,4 +3,4 @@
 /**
  * What a question is about. Decides the wording and the icon.
  */
-export type QuestionKind = "word" | "name" | "number" | "speaker" | "unclear" | "missing" | "spelling";
+export type QuestionKind = "word" | "name" | "number" | "speaker" | "unclear" | "missing" | "spelling" | "filled";

@@ -6,7 +6,7 @@ It is a captioning tool and nothing else. Video editing, clips for social media,
 
 ## Rules that are never broken
 
-1. **The AI never changes a word on its own.** Text changes only through an answer (`questions::answer`), the user's own edit, or a word-list term the user has _confirmed_. Tests hold this in place.
+1. **The AI never changes a word on its own.** Text changes only through an answer (`questions::answer`), the user's own edit, or a word-list term the user has _confirmed_. One more thing is allowed before the user has answered: a sentence the first listener skipped is put in from the second and marked (`doubt::gaps`, ADR-021). The first listener's own words are never changed or removed by it. Tests hold this in place.
 2. **Nothing leaves the machine.** The network is used for models and updates only. No cloud transcription, no telemetry.
 3. **What is exported matches the preview.** Both come from the same ffmpeg call (`services/burnin.rs`).
 4. **Doubt is shown, never hidden.** A skipped question stays yellow in the text.

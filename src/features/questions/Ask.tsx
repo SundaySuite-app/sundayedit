@@ -42,6 +42,7 @@ const ICON: Record<QuestionKind, IconName> = {
   unclear: "wave",
   missing: "wave",
   spelling: "word",
+  filled: "wave",
 };
 
 /** What the last answers did, so each can be undone together with the word it remembered. */
@@ -125,7 +126,7 @@ function Card({
       ? project.captions.filter((c) => c.speaker_id === q.speaker_id).length
       : q.place_ids.length;
   const canRemember =
-    !!list && !["number", "unclear", "missing"].includes(q.kind);
+    !!list && !["number", "unclear", "missing", "filled"].includes(q.kind);
 
   // Play the clip when the question comes up, and when moving to the next place.
   useEffect(() => {

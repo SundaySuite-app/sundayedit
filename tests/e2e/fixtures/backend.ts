@@ -74,7 +74,13 @@ function backend(setup: Setup) {
       { 3: "q1:0" },
     ],
     [11.5, 15, "s2", "Det er ikke en teori om frelsen, men en person."],
-    [15.5, 18, "s2", "Og den personen kjenner deg ved navn."],
+    [
+      15.5,
+      18,
+      "s2",
+      "Og den personen kjenner deg ved navn.",
+      Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((k) => [k, "q5:0"])),
+    ],
     [
       18.5,
       20,
@@ -187,6 +193,11 @@ function backend(setup: Setup) {
         options: [heard("Grønland"), heard("Grorud")],
       }),
       question("q4", "word", "for", { asked: false, options: [heard("for")] }),
+      question("q5", "filled", "Og den personen kjenner deg ved navn", {
+        asked: false,
+        score: 0.3,
+        options: [heard(""), heard("Og den personen kjenner deg ved navn")],
+      }),
     ],
     translations: [],
     word_list_id: "w1",
@@ -391,20 +402,29 @@ function backend(setup: Setup) {
       const q = p.questions.find((x: Obj) => x.id === id);
       let next = setStatus(p, id, { state: "answered", answer });
       if (q.speaker_id) next = nameSpeaker(next, q.speaker_id, answer);
-      return {
-        ...next,
-        captions: next.captions.map((c: Obj) => ({
-          ...c,
-          words: c.words.map((w: Obj) =>
-            q.place_ids.includes(w.place_id)
+      const here = (w: Obj) => q.place_ids.includes(w.place_id);
+      const captions = next.captions.map((c: Obj) => ({
+        ...c,
+        words: c.words
+          // An empty answer takes the words out.
+          .filter((w: Obj) => answer || !here(w))
+          .map((w: Obj) =>
+            here(w)
               ? {
                   ...w,
-                  text: answer + (/[,.:]$/.exec(w.text)?.[0] ?? ""),
+                  // Kept as it stands, or swapped for the answer.
+                  text:
+                    answer === q.text
+                      ? w.text
+                      : answer + (/[,.:]$/.exec(w.text)?.[0] ?? ""),
                   place_id: undefined,
                 }
               : w,
           ),
-        })),
+      }));
+      return {
+        ...next,
+        captions: captions.filter((c: Obj) => c.words.length),
       };
     },
     skip_question: ({ project: p, id }) =>
