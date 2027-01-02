@@ -45,6 +45,7 @@ async fn from_recording_to_questions_with_a_pause_on_the_way() {
         open_questions: 0,
         exported: vec![],
         error: None,
+        error_detail: None,
         created_at: 1,
     };
     library.put(&r).await.unwrap();

@@ -123,6 +123,7 @@ pub async fn add_recordings(
             open_questions: 0,
             exported: vec![],
             error: None,
+            error_detail: None,
             created_at: now_ms(),
         };
         app.queue.library.put(&r).await?;
@@ -324,6 +325,7 @@ async fn import(app: &App, path: PathBuf) -> AppResult<ImportedProject> {
         open_questions: 0,
         exported: vec![],
         error: None,
+        error_detail: None,
         created_at: now_ms(),
     };
     library.put(&recording).await?;

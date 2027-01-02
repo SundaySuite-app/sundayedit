@@ -206,6 +206,7 @@ function backend(setup: Setup) {
     open_questions: 0,
     exported: [],
     error: null,
+    error_detail: null,
     created_at: 1,
     language: "no",
     word_list_id: "w1",

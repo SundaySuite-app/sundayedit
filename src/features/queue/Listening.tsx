@@ -236,9 +236,10 @@ function Failed({ r }: { r: Recording }) {
           <>
             <p>{t(text, { file: fileName(r.source_path) })}</p>
             {title === "err_other" && (
-              <p className="selectable mt-3 text-base wrap-anywhere">
-                {r.error}
-              </p>
+              <div className="selectable mt-3 text-base wrap-anywhere">
+                <p>{r.error}</p>
+                {r.error_detail && <p>{r.error_detail}</p>}
+              </div>
             )}
           </>
         }

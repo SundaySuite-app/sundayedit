@@ -60,6 +60,9 @@ pub struct Recording {
     /// File types exported so far.
     pub exported: Vec<String>,
     pub error: Option<String>,
+    /// What went wrong, in the engine's own words.
+    #[serde(default)]
+    pub error_detail: Option<String>,
     #[ts(type = "number")]
     pub created_at: i64,
 }
@@ -123,6 +126,7 @@ fn recording(r: &SqliteRow) -> AppResult<Recording> {
         open_questions: r.get("open_questions"),
         exported: read(r, "exported")?,
         error: r.get("error"),
+        error_detail: r.get("error_detail"),
         created_at: r.get("created_at"),
     })
 }
@@ -152,6 +156,17 @@ impl Library {
             .await?;
         for sql in SCHEMA {
             sqlx::query(sql).execute(&pool).await?;
+        }
+        // Added after the table was first made. Last, so the order of columns is the same
+        // in old and new libraries.
+        let has_detail =
+            sqlx::query("SELECT 1 FROM pragma_table_info('recording') WHERE name = 'error_detail'")
+                .fetch_optional(&pool)
+                .await?;
+        if has_detail.is_none() {
+            sqlx::query("ALTER TABLE recording ADD COLUMN error_detail TEXT")
+                .execute(&pool)
+                .await?;
         }
         sqlx::query("UPDATE recording SET state = ?1 WHERE state = ?2")
             .bind(code(&RecordingState::Waiting)?)
@@ -204,7 +219,7 @@ impl Library {
     /// Add or replace a recording.
     pub async fn put(&self, r: &Recording) -> AppResult<()> {
         sqlx::query(
-            "INSERT OR REPLACE INTO recording VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+            "INSERT OR REPLACE INTO recording VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
         )
         .bind(&r.id)
         .bind(&r.name)
@@ -219,6 +234,7 @@ impl Library {
         .bind(code(&r.exported)?)
         .bind(&r.error)
         .bind(r.created_at)
+        .bind(&r.error_detail)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -387,6 +403,7 @@ pub(crate) mod tests {
             open_questions: 0,
             exported: vec![],
             error: None,
+            error_detail: None,
             created_at,
         }
     }
@@ -412,6 +429,23 @@ pub(crate) mod tests {
         assert_eq!(r[0].state, RecordingState::Waiting);
         assert_eq!(r[0].step, Step::Second);
         assert_eq!(r[1].state, RecordingState::Paused);
+    }
+
+    #[tokio::test]
+    async fn a_library_from_before_the_error_message_is_still_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::open(dir.path()).await.unwrap();
+        let mut a = sample("a", 1);
+        a.state = RecordingState::Failed;
+        a.error = Some("internal".into());
+        lib.put(&a).await.unwrap();
+        sqlx::query("ALTER TABLE recording DROP COLUMN error_detail")
+            .execute(&lib.pool)
+            .await
+            .unwrap();
+        lib.pool.close().await;
+        let lib = Library::open(dir.path()).await.unwrap();
+        assert_eq!(lib.recording("a").await.unwrap(), a);
     }
 
     #[tokio::test]

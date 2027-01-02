@@ -17,7 +17,11 @@ open_questions: number,
 /**
  * File types exported so far.
  */
-exported: Array<string>, error: string | null, created_at: number, 
+exported: Array<string>, error: string | null, 
+/**
+ * What went wrong, in the engine's own words.
+ */
+error_detail: string | null, created_at: number, 
 /**
  * "no", "nn" or "en".
  */

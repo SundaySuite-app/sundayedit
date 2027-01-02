@@ -125,6 +125,7 @@ impl Queue {
                 if r.state == RecordingState::Waiting {
                     r.state = RecordingState::Working;
                     r.error = None;
+                    r.error_detail = None;
                 }
             })
             .await?;
@@ -183,6 +184,7 @@ impl Queue {
                 tracing::warn!("recording failed: {e}");
                 r.state = RecordingState::Failed;
                 r.error = Some(e.code().to_string());
+                r.error_detail = Some(e.to_string());
             }
         };
         match self.change(id, update).await {
@@ -246,6 +248,7 @@ impl Queue {
             .change(id, |r| {
                 r.state = RecordingState::Waiting;
                 r.error = None;
+                r.error_detail = None;
             })
             .await?;
         self.wake();
@@ -382,6 +385,7 @@ mod tests {
             (b.state, b.error.as_deref()),
             (RecordingState::Failed, Some("video_missing"))
         );
+        assert_eq!(b.error_detail.as_deref(), Some("video missing at bad"));
         let order: String = log.lock().unwrap().iter().map(|s| &s[..1]).collect();
         assert_eq!(order, "a".repeat(10) + &"b".repeat(10) + &"c".repeat(10));
         worker.abort();
