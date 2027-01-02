@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   clock,
+  errorText,
   exactClock,
   fileName,
   folderOf,
@@ -9,8 +10,16 @@ import {
   size,
   spelled,
 } from "./format";
+import { translate } from "./i18n";
 
 describe("format", () => {
+  it("says that a download was damaged, not that the net is gone", () => {
+    const say = errorText({ code: "checksum", message: "x" }, (key) =>
+      translate("no", key),
+    );
+    expect(say).toBe("Filen ble skadet under nedlasting. Prøv igjen.");
+  });
+
   it("writes times", () => {
     expect(clock(0)).toBe("00:00");
     expect(clock(872_000)).toBe("14:32");

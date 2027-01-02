@@ -19,8 +19,6 @@ use crate::services::cancelled;
 /// A download that gets no data for this long has failed. Not a limit on the total time.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
-const MISMATCH: &str = "the downloaded model does not match its checksum";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export, export_to = "../../src/lib/bindings/ModelPack.ts")]
@@ -461,13 +459,10 @@ async fn fetch_to(
     let result = transfer(client, s, part, cancel, progress)
         .await
         .and_then(|got| check(&got, s.sha256));
-    let keep = match &result {
-        Err(AppError::Cancelled) => true,
-        // A mismatch counts as a network error, but those bytes are no good.
-        Err(AppError::Network(m)) => m != MISMATCH,
-        _ => false,
-    };
-    if result.is_err() && !keep {
+    if !matches!(
+        result,
+        Ok(()) | Err(AppError::Network(_) | AppError::Cancelled)
+    ) {
         let _ = std::fs::remove_file(part);
     }
     result
@@ -628,7 +623,7 @@ fn check(got: &str, want: &str) -> AppResult<()> {
     if got == want {
         Ok(())
     } else {
-        Err(AppError::Network(MISMATCH.into()))
+        Err(AppError::Checksum)
     }
 }
 
@@ -832,7 +827,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let part = d.path().join("file.part");
         let s = serve(|_, stream| answer(stream, "200 OK", "", 5, "HELLO"));
-        assert!(get(&s, &part, &AtomicBool::new(false)).await.is_err());
+        let e = get(&s, &part, &AtomicBool::new(false)).await.unwrap_err();
+        assert_eq!(e.code(), "checksum");
         assert!(!part.exists());
     }
 }

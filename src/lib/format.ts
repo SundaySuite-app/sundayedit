@@ -63,6 +63,7 @@ export function errorText(e: { code: string; message: string }, t: T): string {
     case "disk_full":
     case "no_speech":
     case "network":
+    case "checksum":
     case "schema_too_new":
       return t(`err_${e.code}`);
     default:

@@ -215,6 +215,10 @@ const texts = {
     "The file has no sound, or nobody speaks in it.",
   ],
   err_network: ["Fikk ikke kontakt med nettet", "Could not reach the internet"],
+  err_checksum: [
+    "Filen ble skadet under nedlasting. Prøv igjen.",
+    "The file was damaged while downloading. Try again.",
+  ],
   err_schema_too_new: [
     "Fila er laget med en nyere utgave av SundayEdit",
     "The file was made with a newer version of SundayEdit",

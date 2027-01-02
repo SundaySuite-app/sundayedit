@@ -31,6 +31,10 @@ pub enum AppError {
     #[error("network: {0}")]
     Network(String),
 
+    /// A downloaded file is not the one the app expects.
+    #[error("the downloaded file does not match its checksum")]
+    Checksum,
+
     /// User's video file moved or was deleted between sessions.
     /// The renderer triggers the relink UI on this.
     #[error("video missing at {0}")]
@@ -80,6 +84,7 @@ impl AppError {
             AppError::Io(_) => "io",
             AppError::Json(_) => "json",
             AppError::Network(_) => "network",
+            AppError::Checksum => "checksum",
             AppError::VideoMissing(_) => "video_missing",
             AppError::SchemaTooNew { .. } => "schema_too_new",
             AppError::ModelsMissing => "models_missing",
