@@ -16,9 +16,9 @@ use std::time::Instant;
 use serde::Deserialize;
 use serde_json::json;
 use sundayedit_lib::services::asr::{
-    AsrOptions, chunks::Heard, first, packs, second::SecondListener,
+    AsrOptions, chunks::Heard, chunks::tidy_times, first, packs, second::SecondListener,
 };
-use sundayedit_lib::services::doubt::{HeardWord, join, signals, text::Lang};
+use sundayedit_lib::services::doubt::{HeardWord, gaps, join, signals, text::Lang};
 use sundayedit_lib::services::voices;
 
 type Res<T> = Result<T, Box<dyn std::error::Error>>;
@@ -182,7 +182,22 @@ fn maal_opptak(a: &[String]) -> Res<()> {
         let (_, f, n) = maal::feilsteder(o, &fasit, sprak);
         json!({"ordfeil": f, "ord": n, "prosent": (1000.0 * f as f64 / n.max(1) as f64).round() / 10.0})
     };
-    let sp = signals::group(signals::find(&hoved, &nr2, &ordliste, sprak));
+    // Som i appen: hullene fylles, så finnes tvilen.
+    let (hoved, fylt) = if flagg("--hull").is_some_and(|x| x == "nei") {
+        tidy_times(&mut hoved);
+        (hoved, vec![])
+    } else {
+        let f = gaps::fill(&hoved, &nr2, sprak);
+        (f.words, f.places)
+    };
+    let tvil = signals::find_filled(&hoved, &fylt, &nr2, &ordliste, sprak);
+    // Hvert fylt sted: tiden, hva som ble satt inn, og hva den første lytteren skrev der.
+    let hull: Vec<_> = tvil
+        .iter()
+        .filter(|t| t.signals.contains(&signals::DoubtSignal::Filled))
+        .map(|t| json!({"tid_ms": hoved[t.from].start_ms, "inn": t.text}))
+        .collect();
+    let sp = signals::group(tvil);
     if let Some(ut) = flagg("--saker") {
         std::fs::write(
             ut,
@@ -203,7 +218,11 @@ fn maal_opptak(a: &[String]) -> Res<()> {
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
-            "hoved": wer(&hoved), "andre": wer(&nr2),
+            "hoved": wer(&hoved), "andre": wer(&nr2), "hull_fylt": fylt.len(), "hull": hull,
+            // Ord som fikk under 30 ms: tidene rundt et fylt sted gikk ikke opp.
+            "korte_ord": hoved.iter().filter(|o| o.end_ms - o.start_ms < 30).count(),
+            "korte_fylte_ord": fylt.iter().flat_map(|&(a, b)| &hoved[a..b])
+                .filter(|o| o.end_ms - o.start_ms < 30).count(),
             "maal": r, "sporsmal": vis,
         }))?
     );

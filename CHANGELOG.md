@@ -16,6 +16,7 @@ A new app around one job: captions that ask when they are unsure. See ADR-016 to
 ### Added
 
 - Two local models hear every recording. Where they disagree, the app asks, one short question at a time, with the sound.
+- Where the first model skipped a sentence the second one heard, the sentence is put in and underlined with a dashed line. One click takes it out again.
 - Norwegian (NB-Whisper and Pianissimo) and English (Whisper turbo and Parakeet).
 - Voices told apart on the machine, word lists that are remembered, and a queue that survives a restart.
 - Translation on the machine, line by line.

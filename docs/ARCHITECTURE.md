@@ -18,8 +18,8 @@ recording ─ ffmpeg ─► sound ─► first listener ─► second listener �
 | `services/asr/captionize.rs`       | Words to captions: weighs every way of cutting the text at once.                                                                                                 |
 | `services/asr/packs.rs`            | The models as packs the user understands, each file pinned to one revision, size and checksum.                                                                   |
 | `services/voices.rs`, `diarize.rs` | Who speaks when, and which voice each line belongs to.                                                                                                           |
-| `services/doubt/`                  | Pure functions: compare the two listeners, find places in doubt, score them, group the ones that repeat.                                                         |
-| `services/questions.rs`            | Doubt to questions, and `answer`, the only way an AI suggestion can reach the text.                                                                              |
+| `services/doubt/`                  | Pure functions: compare the two listeners, fill what the first one skipped, find places in doubt, score them, group the ones that repeat.                        |
+| `services/questions.rs`            | Doubt to questions, and `answer`, the only way a suggestion can change a word that is in the text.                                                               |
 | `services/wordlists.rs`            | Terms the user has confirmed, and suggestions waiting to be.                                                                                                     |
 | `services/llm.rs`, `translate.rs`  | `llama-server` on 127.0.0.1, random port, a key for this one run, answers bound to a JSON schema. Each translation is tied to its own line.                      |
 | `services/export.rs`, `burnin.rs`  | Files, and the picture with captions. The preview is one frame from the same filter as the video.                                                                |

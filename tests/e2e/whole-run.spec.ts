@@ -115,6 +115,36 @@ test("nothing changes in the text without an answer", async ({ page }) => {
 });
 type Spoken = { captions: { words: { text: string }[] }[] };
 
+test("a sentence that was filled in can be taken out, and put back", async ({
+  page,
+}) => {
+  await useBackend(page);
+  await page.goto("/");
+  await button(page, "Svar").click();
+  await step(page, "Rett").click();
+  const line = page.getByRole("listitem").filter({ hasText: "kjenner deg" });
+  const sentence = button(page, "Og den personen kjenner deg ved navn.");
+  await expect(sentence).toHaveAttribute(
+    "title",
+    "Satt inn fra den andre lyttingen",
+  );
+
+  await sentence.click();
+  await expect(
+    page.getByText("Den første lyttingen hoppet over dette."),
+  ).toBeVisible();
+  await button(page, "Ta ut").click();
+  await expect(line).toHaveCount(0);
+
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(line).toHaveCount(1);
+  await sentence.focus();
+  await page.keyboard.press("Enter");
+  await button(page, "La stå").click();
+  await expect(line).toHaveCount(1);
+  await expect(sentence).toHaveCount(0);
+});
+
 test("translate, change the text, translate what changed", async ({ page }) => {
   await useBackend(page);
   await page.goto("/");

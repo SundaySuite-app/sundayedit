@@ -3,4 +3,4 @@
 /**
  * Why a place is in doubt.
  */
-export type DoubtSignal = "disagree" | "low_confidence" | "sounds_like_word_list" | "spelled_two_ways" | "number";
+export type DoubtSignal = "disagree" | "low_confidence" | "sounds_like_word_list" | "spelled_two_ways" | "number" | "filled";

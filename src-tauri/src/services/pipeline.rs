@@ -20,7 +20,7 @@ use crate::services::diarize::{SpeakerTurn, assign_speakers};
 #[cfg(feature = "whisper")]
 use crate::services::doubt::join;
 use crate::services::doubt::text::{Lang, compare, tokens};
-use crate::services::doubt::{HeardWord, signals, signals::AnswerSource};
+use crate::services::doubt::{HeardWord, gaps, signals, signals::AnswerSource};
 use crate::services::library::{Recording, Step};
 use crate::services::wordlists::{self, Term};
 use crate::services::{questions, video, waveform};
@@ -345,10 +345,15 @@ fn fill(
     wordlists::correct(&mut second, terms);
     tidy_times(&mut first);
 
+    // Sentences the first listener skipped are put in from the second, and marked.
+    let lang = Lang::from_code(&project.language);
+    let filled = gaps::fill(&first, &second, lang);
+    let settled: HashSet<usize> = fixed.settled.iter().map(|&i| filled.now(i)).collect();
+    let first = filled.words;
     // With one listener there is nothing to compare with.
     let other = if second.is_empty() { &first } else { &second };
-    let mut doubts = signals::find(&first, other, expected, Lang::from_code(&project.language));
-    doubts.retain(|d| d.from == d.to || !(d.from..d.to).all(|i| fixed.settled.contains(&i)));
+    let mut doubts = signals::find_filled(&first, &filled.places, other, expected, lang);
+    doubts.retain(|d| d.from == d.to || !(d.from..d.to).all(|i| settled.contains(&i)));
 
     let now = project.created_at;
     let words = first
@@ -412,7 +417,7 @@ mod tests {
     const SECOND: &str = "Vi samlet inn 14 000 kroner i fjor. Så ringte Tore Bakke, og han \
                           snakket om kerygma og nåde hele kvelden uten å stoppe.";
 
-    /// The product's one unbreakable rule.
+    /// The product's one unbreakable rule. The exception is the test after this one.
     #[test]
     fn no_word_changes_until_the_user_answers() {
         let mut p = Project::sample();
@@ -435,6 +440,45 @@ mod tests {
         let q = p.questions.iter().find(|q| q.text == "kerigma").unwrap();
         let answered = questions::answer(&p, &q.id.clone(), "kerygma", 1).unwrap();
         assert_eq!(text(&answered), FIRST.replace("kerigma", "kerygma"));
+    }
+
+    /// A sentence the first listener skipped is put in, marked, and taken out in one answer.
+    #[test]
+    fn a_skipped_sentence_is_in_the_text_and_marked() {
+        let said = "Vi samlet inn 40 000 kroner i fjor. Det var mer enn noen hadde trodd på \
+                    forhånd, sa kassereren. Så ringte presten og takket.";
+        let first = "Vi samlet inn 40 000 kroner i fjor. Så ringte presten og takket.";
+        let mut p = Project::sample();
+        fill(&mut p, heard(first), &heard(said), &[], &[], &[]).unwrap();
+        assert_eq!(text(&p), said);
+
+        let q: Vec<_> = p.questions.iter().collect();
+        assert_eq!(q.len(), 1);
+        assert_eq!(q[0].kind, crate::model::QuestionKind::Filled);
+        assert!(!q[0].asked);
+        let marked: Vec<&str> = p
+            .captions
+            .iter()
+            .flat_map(|c| &c.words)
+            .filter(|w| w.place_id.is_some())
+            .map(|w| w.text.as_str())
+            .collect();
+        assert_eq!(
+            marked.join(" "),
+            "Det var mer enn noen hadde trodd på forhånd, sa kassereren."
+        );
+
+        let id = q[0].id.clone();
+        let kept = questions::answer(&p, &id, &q[0].text.clone(), 1).unwrap();
+        assert_eq!(text(&kept), said);
+        assert!(
+            kept.captions
+                .iter()
+                .flat_map(|c| &c.words)
+                .all(|w| w.place_id.is_none())
+        );
+        let out = questions::answer(&p, &id, "", 1).unwrap();
+        assert_eq!(text(&out), first);
     }
 
     #[test]

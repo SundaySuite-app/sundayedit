@@ -14,7 +14,7 @@ Captions that ask when they are unsure. SundayEdit listens to your recording on 
 ## Promises
 
 - **Nothing is uploaded.** The network is used to fetch models and updates, and for nothing else.
-- **The AI never changes a word on its own.** It can only ask. The one exception is a word you have confirmed in your own word list.
+- **The AI never changes a word on its own.** It can only ask. There are two exceptions. A word you have confirmed in your own word list is written your way. And where the first model skipped a sentence that the second one heard, the sentence is put in and underlined with a dashed line, so you can take it out again with one click.
 - **What you skipped stays visible.** A doubt nobody answered is still yellow in the text.
 - **What you see is what you get.** The preview is made by the same engine as the finished video.
 

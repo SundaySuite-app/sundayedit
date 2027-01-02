@@ -250,6 +250,8 @@ pub enum QuestionKind {
     Missing,
     /// The same thing is spelled in different ways.
     Spelling,
+    /// The first listener skipped this. The words are the second listener's.
+    Filled,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

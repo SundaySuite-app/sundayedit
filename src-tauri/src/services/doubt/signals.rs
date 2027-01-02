@@ -13,7 +13,7 @@ use super::{HeardWord, join};
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../src/lib/bindings/AnswerSource.ts")]
 pub enum AnswerSource {
-    /// The second listener heard this.
+    /// A listener heard this: the second one, or the first where the second's words were put in.
     Heard,
     /// It is in the user's word list.
     WordList,
@@ -31,6 +31,8 @@ pub enum DoubtSignal {
     SoundsLikeWordList,
     SpelledTwoWays,
     Number,
+    /// The first listener skipped this, and the words are the second listener's.
+    Filled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -106,9 +108,26 @@ fn only_small_words(a: &str, b: &str, lang: Lang) -> bool {
 /// Marks a place where the listeners agree on the word but spell it differently.
 const SPELLING_ONLY: f32 = -1.0;
 
+/// Scored so a place that was filled in is marked in the text, and never asked about: a recording
+/// can have dozens of them.
+const FILLED: f32 = 0.3;
+
 /// Every uncertain place in `main`, in text order, scored.
 pub fn find(
     main: &[HeardWord],
+    other: &[HeardWord],
+    word_list: &[String],
+    lang: Lang,
+) -> Vec<Doubt> {
+    find_filled(main, &[], other, word_list, lang)
+}
+
+/// As `find`, for a text where the word ranges `put_in` are the other listener's words
+/// (`gaps::fill`). Each of them is one doubt, whose only suggestion is that nothing is said
+/// there. The rules look at the first listener's own words, as they were tuned to.
+pub fn find_filled(
+    main: &[HeardWord],
+    put_in: &[(usize, usize)],
     other: &[HeardWord],
     word_list: &[String],
     lang: Lang,
@@ -117,7 +136,7 @@ pub fn find(
     let b = tokens(other.iter().map(|w| w.text.as_str()), lang);
     let mut out: Vec<Doubt> = Vec::new();
     disagreements(main, other, &a, &b, &mut out);
-    low_confidence(main, &mut out);
+    low_confidence(main, put_in, &mut out);
     from_word_list(main, word_list, &mut out);
     // If both listeners heard the same ordinary word, and confidently, «large» is hardly «Charge».
     let disagreed: Vec<(usize, usize)> = out
@@ -137,6 +156,15 @@ pub fn find(
             && !disagreed.iter().any(|u| u.0 < t.to && t.from < u.1))
     });
     spelled_two_ways(main, &mut out);
+    out.retain(|d| {
+        !put_in.iter().any(|&(from, to)| {
+            if d.from == d.to {
+                from < d.from && d.from < to
+            } else {
+                d.from < to && from < d.to
+            }
+        })
+    });
     let mut out = merge_overlapping(main, out);
     for t in &mut out {
         t.score = score(main, t, lang);
@@ -148,6 +176,18 @@ pub fn find(
             t.score = t.score.min(0.1);
         }
     }
+    out.extend(put_in.iter().map(|&(from, to)| Doubt {
+        from,
+        to,
+        text: trim_edges(&join(&main[from..to])),
+        options: vec![AnswerOption {
+            text: String::new(),
+            source: AnswerSource::Heard,
+        }],
+        signals: vec![DoubtSignal::Filled],
+        score: FILLED,
+    }));
+    out.sort_by_key(|d| (d.from, d.to));
     out
 }
 
@@ -198,14 +238,21 @@ fn disagreements(
     }
 }
 
-/// The threshold follows the recording: the least certain words in this particular text.
-fn low_confidence(main: &[HeardWord], out: &mut Vec<Doubt>) {
-    let mut p: Vec<f32> = main.iter().map(|w| w.p).collect();
+/// The threshold follows the recording: the least certain words in this particular text. Words
+/// put in from the other listener are left out: it says how sure it is on another scale.
+fn low_confidence(main: &[HeardWord], put_in: &[(usize, usize)], out: &mut Vec<Doubt>) {
+    let own = |i: usize| !put_in.iter().any(|&(from, to)| (from..to).contains(&i));
+    let mut p: Vec<f32> = main
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| own(*i))
+        .map(|(_, w)| w.p)
+        .collect();
     p.sort_by(f32::total_cmp);
     let limit = p.get(p.len() * 6 / 100).copied().unwrap_or(0.0).min(0.6);
     for (i, w) in main.iter().enumerate() {
         let s = trim_edges(&w.text);
-        if w.p < limit && !s.is_empty() && !small_word(&s.to_lowercase()) {
+        if w.p < limit && own(i) && !s.is_empty() && !small_word(&s.to_lowercase()) {
             out.push(Doubt {
                 from: i,
                 to: i + 1,
@@ -402,7 +449,9 @@ pub fn group(doubts: Vec<Doubt>) -> Vec<DoubtGroup> {
         let first = t.options.first().map_or("", |o| o.text.as_str());
         // A name is one question whatever the other listener heard. Other words must have the
         // same suggestion.
-        let key = if t.text.is_empty() {
+        // A gap, or a sentence that was filled in, is its own place: the same words put in
+        // twice are still two things to look at.
+        let key = if t.text.is_empty() || t.signals.contains(&DoubtSignal::Filled) {
             format!("+{}", t.from)
         } else if capitalised(&t.text) {
             t.text.to_lowercase()
@@ -519,6 +568,15 @@ mod tests {
         let t = find(&w("jeg er sikker"), &w("jeg er ikke sikker"), &[], Lang::No);
         assert_eq!((t[0].from, t[0].to), (2, 2));
         assert_eq!(t[0].options[0].text, "ikke");
+    }
+
+    #[test]
+    fn the_same_words_filled_in_twice_are_two_places() {
+        let a = w("ja det er sant ja det er sant nei");
+        let q = group(find_filled(&a, &[(0, 4), (4, 8)], &a, &[], Lang::No));
+        assert_eq!(q.len(), 2);
+        assert!(q.iter().all(|g| g.places.len() == 1 && g.score < 0.4));
+        assert_eq!(q[0].options[0].text, "");
     }
 
     #[test]

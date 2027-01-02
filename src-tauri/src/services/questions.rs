@@ -3,6 +3,9 @@
 //! The rule this module exists to keep: no word changes unless the user has answered. Building
 //! questions only marks words; `answer` is the one function that rewrites them. Every function
 //! is pure — project in, new project out — so one answer is one undo step.
+//!
+//! A sentence the first listener skipped is already in the text when the questions are built
+//! (`doubt::gaps`). It is marked like any other doubt, and one answer takes it out again.
 
 use std::collections::HashSet;
 
@@ -101,7 +104,9 @@ fn kind(d: &Doubt, options: &[AnswerOption]) -> QuestionKind {
             .all(|w| w.chars().next().is_some_and(char::is_uppercase))
             && !s.is_empty()
     };
-    if d.from == d.to {
+    if has(DoubtSignal::Filled) {
+        QuestionKind::Filled
+    } else if d.from == d.to {
         QuestionKind::Missing
     } else if has(DoubtSignal::Number) {
         QuestionKind::Number
