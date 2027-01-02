@@ -55,7 +55,16 @@ It also wrote wrong words where Pianissimo was right ("Det merkelige datamaskine
 
 English Whisper does the same more rarely: eight such gaps, 138 words, in a video of 23 minutes.
 
-Where words are missing the place is marked, and the other model's words are offered. But this is the text the user starts from, and typing sentences back in is the slowest kind of correction. NB-Whisper is also published in a verbatim version, which has not been tried.
+Where words are missing the place is marked, and the other model's words are offered. But this is the text the user starts from, and typing sentences back in is the slowest kind of correction. NB-Whisper is also published in a verbatim version (`NbAiLab/nb-whisper-large-verbatim`). We tried it on the same video. It keeps the sentences, but writes everything in small letters with no full stops, repeats every "en offentlig, en offentlig", and still gets "Merkevareplattformen" wrong. Counted as words to change before the text equals the finished captions (1920 words):
+
+|                                                                    | Words written | Swap | Type in | Take out | In all |
+| ------------------------------------------------------------------ | ------------- | ---- | ------- | -------- | ------ |
+| NB-Whisper, as shipped                                             | 1829          | 178  | 328     | 237      | 743    |
+| NB-Whisper verbatim                                                | 2536          | 188  | 45      | 661      | 894    |
+| Pianissimo as the text                                             | 2440          | 159  | 42      | 562      | 763    |
+| As shipped, with gaps of five words or more filled from Pianissimo | 2166          | 179  | 136     | 382      | 697    |
+
+So the verbatim model is not the answer. Filling the long gaps from the other model is the only thing that lowered the total, and it more than halves what has to be typed in. The same on the seventeen English videos, with gaps of six words or more, changed little: 2428 words to change became 2339 in the eight new ones, and 902 became 905 in the nine earlier ones. This is worked out from the two transcripts, not built into the app, and rests on one Norwegian video.
 
 Swapping the two Norwegian models, so that Pianissimo gives the text, did not help against these captions: as many words differ, and three times as many words get marked (29 % against 9 %).
 
