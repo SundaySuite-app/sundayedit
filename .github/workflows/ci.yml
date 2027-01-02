@@ -110,7 +110,7 @@ jobs:
   # `metal` backend selected per-target in Cargo.toml and the cmake baseline
   # include that the runner's compiler needs (below).
   rust-features:
-    name: rust (whisper)
+    name: rust (whisper + llm)
     runs-on: macos-latest
     env:
       # Same override the release build uses. GitHub's macos-latest is an M1
