@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow};
-use sqlx::{Row, SqlitePool};
+use sqlx::{ConnectOptions, Connection, Row, SqlitePool};
 use tokio::sync::Mutex;
 use ts_rs::TS;
 
@@ -104,6 +104,26 @@ const SCHEMA: [&str; 4] = [
     "CREATE TABLE IF NOT EXISTS setting (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 ];
 
+async fn migrate(opts: &SqliteConnectOptions) -> AppResult<()> {
+    let mut db = opts.connect().await?;
+    for sql in SCHEMA {
+        sqlx::query(sql).execute(&mut db).await?;
+    }
+    // Added after the table was first made. Last, so the order of columns is the same in old
+    // and new libraries.
+    let has_detail =
+        sqlx::query("SELECT 1 FROM pragma_table_info('recording') WHERE name = 'error_detail'")
+            .fetch_optional(&mut db)
+            .await?;
+    if has_detail.is_none() {
+        sqlx::query("ALTER TABLE recording ADD COLUMN error_detail TEXT")
+            .execute(&mut db)
+            .await?;
+    }
+    db.close().await?;
+    Ok(())
+}
+
 fn code<T: Serialize>(v: &T) -> AppResult<String> {
     Ok(serde_json::to_string(v)?)
 }
@@ -150,24 +170,14 @@ impl Library {
             .create_if_missing(true)
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal);
+        // The tables are made on a connection of its own, closed before the pool opens: a
+        // connection that saw the table before a column was added can give rows of the old
+        // shape to sqlx, which panics on them.
+        migrate(&opts).await?;
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
             .connect_with(opts)
             .await?;
-        for sql in SCHEMA {
-            sqlx::query(sql).execute(&pool).await?;
-        }
-        // Added after the table was first made. Last, so the order of columns is the same
-        // in old and new libraries.
-        let has_detail =
-            sqlx::query("SELECT 1 FROM pragma_table_info('recording') WHERE name = 'error_detail'")
-                .fetch_optional(&pool)
-                .await?;
-        if has_detail.is_none() {
-            sqlx::query("ALTER TABLE recording ADD COLUMN error_detail TEXT")
-                .execute(&pool)
-                .await?;
-        }
         sqlx::query("UPDATE recording SET state = ?1 WHERE state = ?2")
             .bind(code(&RecordingState::Waiting)?)
             .bind(code(&RecordingState::Working)?)
