@@ -1,4 +1,4 @@
-//! SundayEdit — AI-assisted video captioning for desktop.
+//! SundayEdit — local captioning that asks when it is unsure.
 //!
 //! Entry point. Wires up logging, registers all Tauri command handlers,
 //! and runs the Tauri runtime. The actual work happens in `services::*`.
@@ -9,23 +9,25 @@ pub mod error;
 pub mod model;
 pub mod services;
 
+use tauri::{Emitter, Manager, RunEvent};
+
+use commands::App;
+use services::library::Library;
+use services::queue::Queue;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info,ort=warn".into()),
         )
         .with_target(false)
         .init();
 
-    #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .manage(commands::asr::DownloadControl::default())
-        .manage(commands::asr::TranscribeControl::default())
-        .manage(commands::highlight_reel::ReelRenderControl::default())
-        .manage(commands::compose::ComposeRenderControl::default());
+        .plugin(tauri_plugin_dialog::init());
 
     // Auto-update + relaunch + deep-link import are desktop-only.
     #[cfg(desktop)]
@@ -42,9 +44,29 @@ pub fn run() {
         // and drives the import. The URL scheme itself is registered by the
         // bundler from `tauri.conf.json` → plugins.deep-link.
         .setup(|app| {
+            let data = app.path().app_data_dir()?;
+            let library = tauri::async_runtime::block_on(Library::open(&data))?;
+            let models = library.models_dir();
+            let handle = app.handle().clone();
+            let queue = Queue::new(
+                library,
+                models.clone(),
+                Box::new(move |event| {
+                    let _ = handle.emit("queue", event);
+                }),
+            );
+            tauri::async_runtime::spawn(queue.clone().work());
+            app.manage(App {
+                queue,
+                models,
+                resources: app.path().resource_dir().ok(),
+                download: Default::default(),
+                export: Default::default(),
+                translation: Default::default(),
+                llama: Default::default(),
+            });
             #[cfg(desktop)]
             {
-                use tauri::Emitter;
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
@@ -56,143 +78,80 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            // Sunday Account (SSO) — shared cross-app session
             commands::account::sunday_account_status,
             commands::account::sunday_sign_out,
-            // Caption operations (Phase 3.1)
-            commands::operations::op_split_caption,
-            commands::operations::op_merge_captions,
-            commands::operations::op_shift_all_captions,
-            commands::operations::op_move_caption,
-            commands::operations::op_resize_caption,
-            commands::operations::op_edit_word,
-            commands::operations::op_lock_word,
-            commands::operations::op_accept_alternate,
-            commands::operations::op_retime_word,
-            commands::operations::op_apply_glossary,
-            // NLE timeline / clip-track operations (multi-track)
-            commands::timeline_ops::op_import_media,
-            commands::timeline_ops::op_remove_media,
-            commands::timeline_ops::op_relink_media,
-            commands::timeline_ops::op_add_track,
-            commands::timeline_ops::op_remove_track,
-            commands::timeline_ops::op_reorder_track,
-            commands::timeline_ops::op_set_track_flags,
-            commands::timeline_ops::op_add_timeline_item,
-            commands::timeline_ops::op_split_timeline_item,
-            commands::timeline_ops::op_duplicate_timeline_item,
-            commands::timeline_ops::op_trim_timeline_item,
-            commands::timeline_ops::op_move_timeline_item,
-            commands::timeline_ops::op_ripple_delete_item,
-            // Gap engine (E3) — detect/insert/remove/pack with protected gaps
-            commands::timeline_ops::timeline_detect_gaps,
-            commands::timeline_ops::op_insert_gap,
-            commands::timeline_ops::op_remove_gap,
-            commands::timeline_ops::op_pack_track,
-            commands::timeline_ops::op_set_transition,
-            commands::timeline_ops::op_clear_transition,
-            commands::timeline_ops::op_set_transform,
-            // Curated clip effects (E6) — the preview↔ffmpeg parity registry
-            commands::timeline_ops::op_set_effect,
-            commands::timeline_ops::op_set_item_audio,
-            commands::timeline_ops::op_set_track_volume,
-            commands::timeline_ops::op_remove_effect,
-            commands::timeline_ops::op_add_text_item,
-            commands::timeline_ops::op_set_item_text,
-            // AI glossary suggestions (Phase 3.4 mode 3)
-            commands::glossary::glossary_suggest_estimate,
-            commands::glossary::glossary_suggest,
-            // Glossary terms from a reference document (Phase 3.4 mode 4)
-            commands::glossary::glossary_extract_document,
-            commands::glossary::glossary_from_document_estimate,
-            commands::glossary::glossary_from_document,
-            // Export (Phase 6.1)
-            commands::export::export_srt,
-            commands::export::export_vtt,
-            commands::export::export_ass,
-            commands::export::export_txt,
-            commands::export::export_json,
-            commands::export::save_export,
-            // Project lifecycle + video import (Phase 1)
-            commands::project::video_probe,
-            commands::project::extract_thumbnail,
-            commands::project::extract_filmstrip_tile,
-            commands::project::project_create_from_video,
-            commands::project::project_save,
-            commands::project::project_open,
-            commands::project::waveform_compute,
-            commands::project::extract_audio,
-            commands::project::prune_media_cache,
-            commands::project::project_relink,
-            commands::project::check_media_paths,
-            commands::project::accepted_media_extensions,
-            // ASR / transcription (Phase 2)
-            commands::asr::asr_list_models,
-            commands::asr::cloud_providers,
-            commands::asr::cloud_cost_estimate,
-            commands::asr::cloud_transcribe,
-            commands::asr::asr_downloaded_models,
-            commands::asr::asr_download_model,
-            commands::asr::asr_cancel_download,
-            commands::asr::asr_transcribe_local,
-            commands::asr::asr_cancel_transcribe,
-            // API key storage (Phase 2.2)
-            commands::secrets::secret_set,
-            commands::secrets::secret_delete,
-            commands::secrets::secret_status,
-            // Styling (Phase 5)
-            commands::style::style_list_presets,
-            // Burn-in + platform export (Phase 6.2 / 6.3)
-            commands::render::export_list_presets,
-            commands::render::export_validate,
-            commands::render::burnin_render,
-            commands::render::burnin_render_preset,
-            // Find/replace + filler cleanup (Phase 7)
-            commands::cleanup::find_in_project,
-            commands::cleanup::replace_in_project,
-            commands::cleanup::bulk_delete_captions,
-            commands::cleanup::bulk_set_speaker,
-            commands::cleanup::detect_fillers,
-            commands::cleanup::detect_silences,
-            commands::cleanup::apply_ripple_cuts,
-            // Caption readability re-flow (Phase 7)
-            commands::reflow::reflow_analyze,
-            commands::reflow::reflow_repair,
-            // AI punctuation polish (Phase 4.1)
-            commands::polish::polish_estimate,
-            commands::polish::polish_captions,
-            // AI smart suggestions (Phase 4.3)
-            commands::suggest::suggest_estimate,
-            commands::suggest::suggest_captions,
-            commands::suggest::apply_suggestion,
-            // AI translation (Phase 7.1)
-            commands::translate::translate_supported_languages,
-            commands::translate::translate_estimate,
-            commands::translate::translate_captions,
-            // Speaker diarization (Phase 4.2)
-            commands::diarize::diarize_run,
-            commands::diarize::speaker_merge,
-            commands::diarize::speaker_rename,
-            commands::diarize::speaker_set_color,
-            // AI social clips (SundayEdit)
-            commands::clips::clips_estimate,
-            commands::clips::clips_generate,
-            commands::clips::clips_apply_plan,
-            commands::render::clip_burnin_render,
-            // Sermon Highlight Reel Studio (batch clip rendering)
-            commands::highlight_reel::reel_storyboard,
-            commands::highlight_reel::reel_build_plan,
-            commands::highlight_reel::reel_render_all,
-            commands::highlight_reel::reel_cancel_render,
-            // Multi-track compose render engine (filter_complex pipeline)
-            commands::compose::compose_render,
-            commands::compose::compose_preview_proxy,
-            commands::compose::compose_cancel,
-            commands::compose::compose_default_encoder,
-            // Sunday-link deep-link import (Phase 8)
             commands::deeplink::deeplink_parse_import,
-            commands::deeplink::deeplink_captions_callback_url,
+            commands::deeplink::send_back,
+            commands::edit::answer_question,
+            commands::edit::skip_question,
+            commands::edit::set_caption_text,
+            commands::edit::split_caption,
+            commands::edit::merge_captions,
+            commands::edit::delete_caption,
+            commands::edit::resize_caption,
+            commands::edit::set_speaker,
+            commands::edit::rename_speaker,
+            commands::edit::set_speaker_color,
+            commands::edit::find_text,
+            commands::edit::replace_text,
+            commands::export::files_in_the_way,
+            commands::export::export_files,
+            commands::export::cancel_export,
+            commands::export::preview_frame,
+            commands::models::model_packs,
+            commands::models::free_space,
+            commands::models::download_pack,
+            commands::models::cancel_download,
+            commands::models::delete_pack,
+            commands::recordings::recordings,
+            commands::recordings::accepted_extensions,
+            commands::recordings::inspect_files,
+            commands::recordings::add_recordings,
+            commands::recordings::last_choice,
+            commands::recordings::pause_recording,
+            commands::recordings::resume_recording,
+            commands::recordings::change_recording,
+            commands::recordings::relink_recording,
+            commands::recordings::remove_recording,
+            commands::recordings::open_project,
+            commands::recordings::save_project,
+            commands::recordings::relink_project,
+            commands::recordings::import_project,
+            commands::recordings::loudness,
+            commands::recordings::doubt_marks,
+            commands::recordings::sound_file,
+            commands::recordings::settings,
+            commands::recordings::save_settings,
+            commands::recordings::looks,
+            commands::recordings::save_default_style,
+            commands::translate::translate_project,
+            commands::translate::cancel_translation,
+            commands::wordlists::word_lists,
+            commands::wordlists::save_word_list,
+            commands::wordlists::delete_word_list,
+            commands::wordlists::save_term,
+            commands::wordlists::delete_term,
+            commands::wordlists::remember_answer,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while starting the app")
+        .run(|handle, event| {
+            if let RunEvent::Exit = event {
+                stop_everything(handle.state::<App>().inner());
+            }
+        });
+}
+
+/// Give ffmpeg and the language model a moment to stop, so neither outlives the app.
+fn stop_everything(app: &App) {
+    let jobs = [&app.export, &app.translation, &app.download];
+    jobs.iter().for_each(|j| j.stop());
+    // Not left to the translation to notice: the process is gone before the app is.
+    app.llama.kill();
+    for _ in 0..40 {
+        if !jobs.iter().any(|j| j.is_busy()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

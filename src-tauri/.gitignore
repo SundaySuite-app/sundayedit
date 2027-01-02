@@ -9,3 +9,6 @@
 # Bundled ffmpeg/ffprobe sidecars — fetched via `node scripts/fetch-ffmpeg.mjs`
 # (too large to commit; CI + local builds fetch them on demand).
 /binaries/
+
+# The translation program — fetched via `node scripts/fetch-llama.mjs`.
+/llama/

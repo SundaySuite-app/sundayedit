@@ -28,12 +28,10 @@
 //! stays dependency-free and offline-buildable; a tiny deterministic xorshift
 //! PRNG gives us reproducible randomness with a printable seed.
 
-use sundayedit_lib::model::{
-    AlternateRead, Caption, ExportConfig, Project, ProjectMeta, Style, Word,
-};
+use sundayedit_lib::model::{Caption, ExportConfig, Project, Style, Word};
 use sundayedit_lib::services::operations::{
-    accept_alternate, edit_word, lock_word, merge_captions, move_caption, resize_caption,
-    retime_word, shift_all_captions, split_caption,
+    edit_word, lock_word, merge_captions, move_caption, resize_caption, retime_word,
+    set_caption_text, shift_all_captions, split_caption,
 };
 
 // ── Deterministic PRNG ────────────────────────────────────────────────────────
@@ -88,7 +86,6 @@ fn caption(id: &str, words: Vec<Word>) -> Caption {
         notes: None,
         ai_generated: true,
         last_edited_at: 0,
-        track_id: None,
     }
 }
 
@@ -104,20 +101,16 @@ fn empty_project() -> Project {
         video_fps: 30.0,
         audio_wav_path: None,
         language: "en".into(),
-        default_style: Style::broadcast_news(),
+        default_style: Style::default(),
         context_description: None,
         captions: vec![],
         speakers: vec![],
-        glossary: vec![],
-        clips: vec![],
-        talk_summary: None,
         export_config: ExportConfig::default(),
-        project_meta: ProjectMeta::default(),
         created_at: 0,
         updated_at: 0,
-        media: vec![],
-        tracks: vec![],
-        timeline_items: vec![],
+        questions: vec![],
+        translations: vec![],
+        word_list_id: None,
     }
 }
 
@@ -139,20 +132,7 @@ fn project_with(rng: &mut Rng, n: usize, words_per_lo: usize, words_per_hi: usiz
             // word durations 20..400 ms, no internal gap so caption is dense.
             let dur = rng.range_i64(20, 400);
             let conf = (rng.below(101)) as f32; // 0..=100
-            let mut w = word(&format!("w{ci}_{wi}"), cursor, cursor + dur, conf);
-            // Sometimes attach alternates so accept_alternate has something to do.
-            if rng.bool() {
-                w.alternates = vec![
-                    AlternateRead {
-                        text: format!("alt{ci}_{wi}a"),
-                        confidence: conf * 0.9,
-                    },
-                    AlternateRead {
-                        text: format!("alt{ci}_{wi}b"),
-                        confidence: conf * 0.5,
-                    },
-                ];
-            }
+            let w = word(&format!("w{ci}_{wi}"), cursor, cursor + dur, conf);
             cursor += dur;
             words.push(w);
         }
@@ -226,8 +206,15 @@ fn apply_random_op(rng: &mut Rng, p: &Project, now: i64, fresh_id: &str) -> Proj
             lock_word(p, &cid, wi, rng.bool(), now)
         }
         5 => {
-            let wi = rng.below(nwords + 1);
-            accept_alternate(p, &cid, wi, rng.below(3), now)
+            // Type over the text: fewer, as many, or more words than before.
+            let mut text: Vec<&str> = p.captions[ci]
+                .words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect();
+            let at = rng.below(nwords);
+            text.splice(at..=at, std::iter::repeat_n("typed", rng.below(4)));
+            set_caption_text(p, &cid, &text.join(" "), now)
         }
         6 => {
             // retime a word inside its slack
@@ -621,34 +608,5 @@ fn merge_non_contiguous_rejected_across_many_captions() {
     // Reverse order of two adjacent ids still merges (op sorts indices).
     let r = merge_captions(&p, &["c1", "c0"], 1).unwrap();
     assert_eq!(r.captions.len(), 9);
-    r.validate().unwrap();
-}
-
-// ── Edge: accept_alternate cascade keeps invariants & marks edited ───────────────
-
-#[test]
-fn accept_alternate_then_edit_then_lock_cascade() {
-    let mut p = empty_project();
-    let mut w = word("orig", 0, 500, 40.0);
-    w.alternates = vec![AlternateRead {
-        text: "better".into(),
-        confidence: 88.0,
-    }];
-    p.captions = vec![caption("c", vec![w, word("two", 500, 1000, 90.0)])];
-
-    let r = accept_alternate(&p, "c", 0, 0, 1).unwrap();
-    assert_eq!(r.captions[0].words[0].text, "better");
-    assert_eq!(r.captions[0].words[0].confidence, 88.0);
-    assert!(r.captions[0].words[0].edited);
-
-    // Edit on top of the accepted alternate.
-    let r = edit_word(&r, "c", 0, "final", 2).unwrap();
-    assert_eq!(r.captions[0].words[0].text, "final");
-    assert!(r.captions[0].words[0].edited);
-
-    // Lock it; tier collapses to 1 regardless of the low original confidence.
-    let r = lock_word(&r, "c", 0, true, 3).unwrap();
-    assert!(r.captions[0].words[0].locked);
-    assert_eq!(r.captions[0].words[0].confidence_tier(), 1);
     r.validate().unwrap();
 }

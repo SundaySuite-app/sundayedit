@@ -1,4 +1,4 @@
-# Distribution & auto-update (Phase 9.2)
+# Distribution and auto-update
 
 SundayEdit ships as signed installers for macOS and Windows, with auto-update
 over GitHub Releases. This doc is the checklist to make the pipeline live —
@@ -16,8 +16,15 @@ only you can provide.
    **draft** GitHub Release with the installers and `latest.json`.
 3. You review the draft and publish it.
 4. Installed apps check `https://github.com/richardfossland/sundayedit/releases/latest/download/latest.json`
-   on launch, verify the signature against the public key embedded in
-   `tauri.conf.json`, and offer the update (the in-app banner).
+   when they start (and from «Settings» on request), and show the version and the
+   release note on the recordings page. Installing waits until nothing is being
+   listened to, translated, exported or downloaded, and the signature is verified
+   against the public key embedded in `tauri.conf.json`. A check that fails at
+   startup says nothing.
+
+A tag with a hyphen (`v1.0.0-beta.1`) is published as a prerelease, and GitHub
+never counts a prerelease as «latest»: installed apps are not offered it, and a
+beta is not offered the next beta. Testers download those by hand.
 
 The updater **public** key is committed in `tauri.conf.json`
 (`plugins.updater.pubkey`). The matching **private** key was generated to
@@ -64,9 +71,9 @@ git push origin v0.2.0
 
 Watch the `release` workflow, then publish the draft Release it created.
 
-> First release: there is no `latest.json` yet, so `checkForUpdate()` simply
-> returns null in older builds — expected. Auto-update kicks in from the
-> release _after_ the first one.
+> First release: there is no `latest.json` yet, so the check fails and the app
+> says nothing at startup (in «Settings» it says it could not check). Auto-update
+> works from the release _after_ the first one.
 
 ## Regenerating the updater key with a password (optional, recommended)
 
@@ -115,63 +122,38 @@ waveform, and burn-in work without a system ffmpeg:
 > run on an Apple Silicon runner, so the script refuses to bundle it unless
 > its hash is pinned, and checks its Mach-O arch instead of running it. Both
 > slices together are ~160 MB per binary (ffmpeg-static was smaller).
-> Local Whisper on Intel Macs runs on the CPU backend (Metal is
-> Apple-Silicon-only upstream) with an instruction baseline every
-> 10.15-capable Intel Mac has — see
+> On Intel Macs Whisper runs on the processor (Metal is Apple Silicon only
+> upstream), with an instruction baseline every Intel Mac has — see
 > `src-tauri/cmake/ggml-ci-portable.cmake`.
 
-## macOS ships a custom webview user agent
+## llama-server (wired)
 
-`src-tauri/tauri.macos.conf.json` overrides the window's user agent on **macOS
-only**:
+Translation runs `llama-server` from llama.cpp as its own process.
 
-```
-Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15 SundayEdit
-```
-
-**Why it exists.** Tauri's WKWebView reports no `Safari` token, and PixiJS
-detects WebKit by user-agent regex to decide how it uploads video frames to the
-GPU. Without the token it takes the `texSubImage2D` path, which ADR-010
-measured at **42×** the cost of `texImage2D` in this webview (28.92 ms vs
-0.69 ms per frame, two 1080p layers) — enough to drop the GPU preview from
-30 fps to 20. Adding the token restores Pixi's own workaround without patching
-Pixi internals. Full measurements: `docs/DECISIONS.md`, ADR-010 and its
-addendum.
-
-**Scope and risk.**
-
-- **macOS only.** Tauri merges `tauri.<platform>.conf.json` over the base
-  config, and the base config sets no `userAgent`, so Windows/WebView2 keeps its
-  native Chromium UA (where ADR-010 measured no difference between the upload
-  paths).
-- A user agent is public, and some sites and servers branch on it. Here the
-  exposure is essentially nil: **the webview makes no external network
-  requests.** Every HTTP call — Whisper model download, Claude / OpenAI /
-  AssemblyAI / Deepgram — is made from Rust with `reqwest`, which has its own
-  user agent and is unaffected. If a future feature ever loads third-party web
-  content inside the webview, re-evaluate this.
-- The value is guarded by `src-tauri/tests/webview_user_agent.rs`, which
-  reimplements Pixi's `isSafari()` regex and also asserts that the macOS window
-  definition has not drifted from the base one — platform config merging
-  **replaces** the `windows` array, so a property added to `tauri.conf.json`
-  silently disappears on macOS unless it is copied across.
-- **Not yet verified on the rig:** that wry applies the value in the shipped
-  app over `tauri://`. Check `navigator.userAgent` once in a real build.
+- `node scripts/fetch-llama.mjs` fetches one pinned release, checks its
+  SHA-256, and puts the needed files in `src-tauri/llama/<arch>/`. They are not
+  committed. `bundle.resources` packs the folder. `npm run sidecars` fetches
+  this and ffmpeg.
+- It is a program with its own libraries, not one file, so it is a resource and
+  not an `externalBin`. The bundler does not sign programs among resources.
+  The script signs each file when `APPLE_SIGNING_IDENTITY` is set, and
+  `release.yml` puts the certificate in a temporary keychain first.
+- macOS on Apple Silicon and Windows x64 only. There is no build for Intel
+  Macs; the app leaves translation out there.
+- **The signing step has not run in CI yet.** Try it with a manual
+  `workflow_dispatch` before the first tag.
 
 ## Deferred — required before a real public 1.0
 
 These are intentionally **not** wired yet (they need binaries/infra, not just
 config):
 
-- ~~**Whisper model download.**~~ ✅ Done — the app downloads the chosen ggml
-  model on first run from the Hugging Face `whisper.cpp` repo
-  (`asr_download_model`: atomic `.part`→rename, progress events, cancel, size
-  verify), driven by the model picker / onboarding. No bundling, no own CDN.
 - **Windows code signing.** Import a code-signing cert on the runner (or use
   Azure Trusted Signing) and set `bundle.windows.certificateThumbprint` /
   the signing env. EV cert avoids SmartScreen warnings.
-- **Beta channel.** A second updater endpoint + `prerelease` releases for
-  opt-in testers.
+- **Beta channel.** A version with a hyphen (`v1.0.0-beta.1`) becomes a GitHub
+  prerelease, which installed apps are not offered. Beta testers install it by
+  hand and are not offered the next beta; that needs a second updater endpoint.
 - **End-to-end update test.** Build vX, install it, publish vX+1, confirm the
   in-app banner downloads + relaunches into the new version before any public
   announcement.
@@ -180,8 +162,8 @@ config):
 
 ```bash
 npm ci
-node scripts/fetch-ffmpeg.mjs  # bundle ffmpeg/ffprobe (required by externalBin)
-npm run tauri build            # add --features llm,whisper,diarize for full native AI
+npm run sidecars                             # ffmpeg, ffprobe and llama-server
+npm run tauri build -- --features whisper    # without the feature it cannot listen
 ```
 
 Artifacts land in `src-tauri/target/release/bundle/`.
@@ -190,9 +172,9 @@ For a release-like **universal** macOS bundle (needs both rust targets:
 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`):
 
 ```bash
-node scripts/fetch-ffmpeg.mjs --universal
+node scripts/fetch-ffmpeg.mjs --universal && node scripts/fetch-llama.mjs
 CMAKE_PROJECT_TOP_LEVEL_INCLUDES="$PWD/src-tauri/cmake/ggml-ci-portable.cmake" \
-  npm run tauri build -- --target universal-apple-darwin --features whisper,llm
+  npm run tauri build -- --target universal-apple-darwin --features whisper
 ```
 
 Artifacts land in `src-tauri/target/universal-apple-darwin/release/bundle/`.

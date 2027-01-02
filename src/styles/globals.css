@@ -1,87 +1,59 @@
+@import "tailwindcss";
+@import "@fontsource-variable/atkinson-hyperlegible-next/index.css";
 @import "./tokens.css";
 
-html,
-body,
-#root {
-  height: 100%;
-  margin: 0;
-  background: var(--color-bg);
-  color: var(--color-fg);
-  font-family: var(--font-sans);
-  font-size: var(--text-ui-md);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  user-select: none;
-}
-
-/* Inputs/text areas keep selectability */
-input,
-textarea,
-[contenteditable] {
-  user-select: text;
-}
-
-:focus-visible {
-  outline: 2px solid var(--color-accent-500);
-  outline-offset: 2px;
-  border-radius: var(--radius-xs);
-}
-
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--color-neutral-800);
-  border-radius: 5px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-neutral-700);
-}
-
-/* ── Word confidence highlighting ─────────────────────────────────────
- * The single most important UI element in the entire app.
- * Each .word also gets a tier class: .word-tier-1 ... .word-tier-4.
- * Tier 1 has no visible style (the 92% you don't think about).
- * Higher tiers get progressively more attention-grabbing.
- *
- * The underline is an accessibility fallback — color isn't enough.
- */
-.word {
-  border-radius: 2px;
-  padding: 0 1px;
-  transition: background var(--duration-fast);
-}
-.word-tier-1 {
-  background: var(--conf-1-bg);
-  color: var(--conf-1-text);
-}
-.word-tier-2 {
-  background: var(--conf-2-bg);
-  color: var(--conf-2-text);
-}
-.word-tier-3 {
-  background: var(--conf-3-bg);
-  color: var(--conf-3-text);
-  text-decoration: underline dotted var(--conf-3-mark);
-  text-underline-offset: 4px;
-}
-.word-tier-4 {
-  background: var(--conf-4-bg);
-  color: var(--conf-4-text);
-  text-decoration: underline wavy var(--conf-4-mark);
-  text-underline-offset: 4px;
-}
-
-.word.is-edited::after {
-  content: "•";
-  color: var(--color-success);
-  margin-left: 2px;
-}
-.word.is-locked {
-  background: transparent !important;
-  text-decoration: none !important;
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-ground);
+    color: var(--color-ink);
+    color-scheme: dark;
+    font: 400 1rem/1.45 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+    cursor: default;
+  }
+  input,
+  textarea,
+  .selectable {
+    user-select: text;
+  }
+  button,
+  select,
+  label:has(input),
+  summary {
+    cursor: pointer;
+  }
+  select {
+    appearance: none;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23a9b8bc' stroke-width='2'%3E%3Cpath d='m5 7.5 5 5 5-5'/%3E%3C/svg%3E")
+      no-repeat right 12px center / 20px;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    flex: none;
+    accent-color: var(--color-ink);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      transition: none !important;
+      animation: none !important;
+    }
+  }
 }

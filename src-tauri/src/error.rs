@@ -12,9 +12,6 @@ pub enum AppError {
     #[error("database: {0}")]
     Database(#[from] sqlx::Error),
 
-    #[error("migration: {0}")]
-    Migration(#[from] sqlx::migrate::MigrateError),
-
     #[error("not found: {entity} id={id}")]
     NotFound { entity: &'static str, id: String },
 
@@ -34,6 +31,10 @@ pub enum AppError {
     #[error("network: {0}")]
     Network(String),
 
+    /// A downloaded file is not the one the app expects.
+    #[error("the downloaded file does not match its checksum")]
+    Checksum,
+
     /// User's video file moved or was deleted between sessions.
     /// The renderer triggers the relink UI on this.
     #[error("video missing at {0}")]
@@ -50,6 +51,24 @@ pub enum AppError {
     )]
     SchemaTooNew { file_version: i64, supported: i64 },
 
+    /// The user stopped a long-running job. Not a failure; the renderer shows nothing.
+    #[error("cancelled")]
+    Cancelled,
+
+    /// The models for this language are not downloaded.
+    #[error("the models for this are not installed")]
+    ModelsMissing,
+
+    #[error("nobody is heard speaking in this recording")]
+    NoSpeech,
+
+    /// The listeners disagree about nearly everything.
+    #[error("this sounds like another language than the one chosen")]
+    WrongLanguage,
+
+    #[error("no space left on the disk")]
+    DiskFull,
+
     #[error("internal: {0}")]
     Internal(String),
 }
@@ -58,15 +77,21 @@ impl AppError {
     pub fn code(&self) -> &'static str {
         match self {
             AppError::Database(_) => "database",
-            AppError::Migration(_) => "migration",
             AppError::NotFound { .. } => "not_found",
             AppError::Invariant(_) => "invariant",
             AppError::Validation(_) => "validation",
+            AppError::Io(e) if e.kind() == std::io::ErrorKind::StorageFull => "disk_full",
             AppError::Io(_) => "io",
             AppError::Json(_) => "json",
             AppError::Network(_) => "network",
+            AppError::Checksum => "checksum",
             AppError::VideoMissing(_) => "video_missing",
             AppError::SchemaTooNew { .. } => "schema_too_new",
+            AppError::ModelsMissing => "models_missing",
+            AppError::NoSpeech => "no_speech",
+            AppError::WrongLanguage => "wrong_language",
+            AppError::DiskFull => "disk_full",
+            AppError::Cancelled => "cancelled",
             AppError::Internal(_) => "internal",
         }
     }

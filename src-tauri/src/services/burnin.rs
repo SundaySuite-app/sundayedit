@@ -1,555 +1,272 @@
-//! Burn-in renderer — Phase 6.2.
-//!
-//! Embeds captions visually into the video via ffmpeg's `ass` filter
-//! (libass — the industry standard). We generate an ASS file from the
-//! project (reusing `export::write_ass`, which already encodes the full
-//! Style), then build an ffmpeg command that:
-//!   - applies the `ass` filter (+ optional scale/crop for vertical
-//!     formats)
-//!   - encodes with a hardware encoder when available (VideoToolbox on
-//!     macOS, NVENC on Windows), falling back to libx264
-//!   - copies the audio stream untouched (no needless re-encode)
-//!
-//! The command BUILDER (`build_ffmpeg_args`) is a pure function and is
-//! unit-tested exhaustively. The actual spawn needs ffmpeg + a real
-//! video, so `render()` shells out and streams progress; without ffmpeg
-//! installed it returns a clear error (same pattern as the whisper stub).
+//! Captions in the picture: the finished MP4, and a still of exactly how it will look. Both go
+//! through ffmpeg's `ass` filter with the file `export::write_ass` makes.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::error::{AppError, AppResult};
-use crate::services::video::ffmpeg_path;
+use crate::model::Project;
+use crate::services::export::write_ass;
+use crate::services::video::{ffmpeg_path, program};
 
-/// Output video codec. We expose the common, sensible choices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "../../src/lib/bindings/VideoCodec.ts")]
-pub enum VideoCodec {
-    /// H.264 — universal. Default.
-    H264,
-    /// H.265/HEVC — smaller files, slightly less universal.
-    H265,
-}
-
-/// Hardware encoder family — chosen automatically per platform, but
-/// overridable (e.g. force CPU for determinism).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export, export_to = "../../src/lib/bindings/Encoder.ts")]
-pub enum Encoder {
-    /// CPU x264/x265 — always available, slowest.
-    Cpu,
-    /// macOS VideoToolbox.
-    VideoToolbox,
-    /// NVIDIA NVENC.
-    Nvenc,
-    /// Intel QuickSync.
-    QuickSync,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/lib/bindings/BurnInOptions.ts")]
-pub struct BurnInOptions {
-    pub codec: VideoCodec,
-    pub encoder: Encoder,
-    /// Target output width; `None` keeps source width.
-    pub out_width: Option<i32>,
-    /// Target output height; `None` keeps source height.
-    pub out_height: Option<i32>,
-    /// Constant-quality/bitrate hint, in kbps. `None` = encoder default.
-    pub bitrate_kbps: Option<i32>,
-    /// Render only `[start_ms, end_ms]` (clip). `None` = whole video.
-    pub clip_start_ms: Option<i64>,
-    pub clip_end_ms: Option<i64>,
-}
-
-impl Default for BurnInOptions {
-    fn default() -> Self {
-        Self {
-            codec: VideoCodec::H264,
-            encoder: default_encoder(),
-            out_width: None,
-            out_height: None,
-            bitrate_kbps: None,
-            clip_start_ms: None,
-            clip_end_ms: None,
+/// Escape a path for use inside an ffmpeg filter: once for the option, once for the graph.
+fn filter_path(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            ':' => out.push_str("\\\\:"),
+            '\'' => out.push_str("\\\\\\'"),
+            '[' | ']' | ',' | ';' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
         }
+    }
+    out
+}
+
+/// A temporary ASS file, removed again whatever happens.
+struct AssFile(PathBuf);
+
+impl AssFile {
+    fn new(p: &Project) -> AppResult<Self> {
+        let path = std::env::temp_dir().join(format!("sundayedit-{}.ass", uuid::Uuid::now_v7()));
+        std::fs::write(&path, write_ass(p))?;
+        Ok(Self(path))
     }
 }
 
-/// Pick the best encoder for the current platform at compile time.
-pub fn default_encoder() -> Encoder {
+impl Drop for AssFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Video encoders to try, best first. The last one always works.
+fn encoders() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {
-        Encoder::VideoToolbox
+        &["h264_videotoolbox", "libx264"]
     } else if cfg!(target_os = "windows") {
-        Encoder::Nvenc // best-effort; render() falls back to CPU on failure
+        &["h264_nvenc", "h264_qsv", "h264_amf", "libx264"]
     } else {
-        Encoder::Cpu
+        &["libx264"]
     }
 }
 
-/// Map (codec, encoder) to the ffmpeg `-c:v` value.
-pub(crate) fn encoder_name(codec: VideoCodec, encoder: Encoder) -> &'static str {
-    match (codec, encoder) {
-        (VideoCodec::H264, Encoder::Cpu) => "libx264",
-        (VideoCodec::H264, Encoder::VideoToolbox) => "h264_videotoolbox",
-        (VideoCodec::H264, Encoder::Nvenc) => "h264_nvenc",
-        (VideoCodec::H264, Encoder::QuickSync) => "h264_qsv",
-        (VideoCodec::H265, Encoder::Cpu) => "libx265",
-        (VideoCodec::H265, Encoder::VideoToolbox) => "hevc_videotoolbox",
-        (VideoCodec::H265, Encoder::Nvenc) => "hevc_nvenc",
-        (VideoCodec::H265, Encoder::QuickSync) => "hevc_qsv",
-    }
+/// Bits per second for hardware encoders, which need a target. Generous for «like the
+/// original»: a re-encode should not be visible.
+fn bitrate(p: &Project, small: bool) -> i64 {
+    let fps = if p.video_fps > 0.0 {
+        p.video_fps.min(60.0)
+    } else {
+        25.0
+    };
+    let pixels = f64::from(p.video_width) * f64::from(p.video_height) * f64::from(fps);
+    let per_pixel = if small { 0.05 } else { 0.18 };
+    ((pixels * per_pixel) as i64).max(1_500_000)
 }
 
-/// Escape a path for use inside an ffmpeg filtergraph. Colons and
-/// backslashes (Windows) and single quotes must be escaped, otherwise
-/// `ass=C:\path` breaks the filter parser.
-pub(crate) fn escape_filter_path(p: &str) -> String {
-    p.replace('\\', "/")
-        .replace(':', "\\:")
-        .replace('\'', "\\'")
-}
-
-/// Build the full ffmpeg argument vector. Pure — no IO. This is the
-/// unit-tested heart of the burn-in path.
-pub fn build_ffmpeg_args(
-    input: &str,
-    ass_file: &str,
-    output: &str,
-    opts: &BurnInOptions,
+fn args(
+    p: &Project,
+    ass: &Path,
+    out: &Path,
+    encoder: &str,
+    small: bool,
+    audio: &str,
 ) -> Vec<String> {
-    let mut args: Vec<String> = Vec::new();
-    args.push("-y".into()); // overwrite
-
-    // Clip (input-side seeking is faster + frame-accurate enough for v1).
-    if let Some(start) = opts.clip_start_ms {
-        args.push("-ss".into());
-        args.push(format!("{:.3}", start as f64 / 1000.0));
+    let mut filter = String::new();
+    // «Smaller file»: at most 1080 lines on the shorter side.
+    if small && p.video_width.min(p.video_height) > 1080 {
+        filter.push_str(if p.video_width >= p.video_height {
+            "scale=-2:1080,"
+        } else {
+            "scale=1080:-2,"
+        });
     }
-
-    args.push("-i".into());
-    args.push(input.into());
-
-    if let (Some(start), Some(end)) = (opts.clip_start_ms, opts.clip_end_ms) {
-        let dur = (end - start).max(0);
-        args.push("-t".into());
-        args.push(format!("{:.3}", dur as f64 / 1000.0));
+    // H.264 wants even sizes; a phone or screen recording can have odd ones.
+    filter.push_str("crop=trunc(iw/2)*2:trunc(ih/2)*2,ass=");
+    filter.push_str(&filter_path(ass));
+    let mut a: Vec<String> = ["-v", "error", "-nostdin", "-y", "-i", &p.video_path, "-vf"]
+        .map(String::from)
+        .to_vec();
+    a.push(filter);
+    a.extend(["-map", "0:v:0", "-map", "0:a?", "-c:v", encoder].map(String::from));
+    if encoder == "libx264" {
+        a.extend(["-crf", if small { "24" } else { "18" }, "-preset", "medium"].map(String::from));
+    } else {
+        a.extend(["-b:v".into(), bitrate(p, small).to_string()]);
     }
-
-    // Build the filtergraph: optional scale, then the ass overlay.
-    let mut filters: Vec<String> = Vec::new();
-    if let (Some(w), Some(h)) = (opts.out_width, opts.out_height) {
-        // scale to fit, then pad/crop to exact dims (centre) for vertical
-        // targets. force_original_aspect_ratio=increase + crop = "cover".
-        filters.push(format!(
-            "scale={w}:{h}:force_original_aspect_ratio=increase",
-            w = w,
-            h = h
-        ));
-        filters.push(format!("crop={w}:{h}", w = w, h = h));
+    a.extend(["-pix_fmt", "yuv420p", "-c:a", audio].map(String::from));
+    if audio == "aac" {
+        a.extend(["-b:a", "192k"].map(String::from));
     }
-    filters.push(format!("ass={}", escape_filter_path(ass_file)));
-    args.push("-vf".into());
-    args.push(filters.join(","));
-
-    // Video encoder
-    args.push("-c:v".into());
-    args.push(encoder_name(opts.codec, opts.encoder).into());
-
-    if let Some(kbps) = opts.bitrate_kbps {
-        args.push("-b:v".into());
-        args.push(format!("{}k", kbps));
-    }
-
-    // Audio: pass through untouched.
-    args.push("-c:a".into());
-    args.push("copy".into());
-
-    args.push(output.into());
-    args
+    a.extend(
+        [
+            "-movflags",
+            "+faststart",
+            "-progress",
+            "pipe:1",
+            "-f",
+            "mp4",
+        ]
+        .map(String::from),
+    );
+    a.push(out.to_string_lossy().into_owned());
+    a
 }
 
-/// Generate the ASS sidecar, then run ffmpeg burn-in. Errors clearly if
-/// ffmpeg is missing.
-pub fn render(
-    project: &crate::model::Project,
-    output: &Path,
-    opts: &BurnInOptions,
-) -> AppResult<()> {
-    let ass = crate::services::export::write_ass(project);
-    run_burnin(&project.video_path, ass, output, opts)
-}
+struct Running(Child);
 
-/// Burn one social clip into a vertical export: the clip's captions (offset to
-/// clip-relative time) plus its main-point title overlay. `opts` must carry the
-/// clip's `clip_start_ms/clip_end_ms` + the vertical output dims.
-pub fn render_clip(
-    project: &crate::model::Project,
-    clip: &crate::model::Clip,
-    output: &Path,
-    opts: &BurnInOptions,
-    title_style: &crate::model::Style,
-) -> AppResult<()> {
-    let play_res_w = opts.out_width.unwrap_or(project.video_width);
-    let play_res_h = opts.out_height.unwrap_or(project.video_height);
-    let ass =
-        crate::services::export::write_clip_ass(project, clip, title_style, play_res_w, play_res_h);
-    run_burnin(&project.video_path, ass, output, opts)
-}
-
-/// Pick a sidecar `.ass` path next to `output` that does not collide with an
-/// existing file. Tries `<stem>.ass` first, then `<stem>.burnin.<n>.ass`. We
-/// keep it on the same directory as the output so libass path escaping (and
-/// the cross-volume behaviour) stays identical to before.
-fn unique_sidecar_path(output: &Path) -> PathBuf {
-    let candidate = output.with_extension("ass");
-    if !candidate.exists() {
-        return candidate;
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
-    let stem = output
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "burnin".to_string());
-    let dir = output.parent().unwrap_or_else(|| Path::new("."));
-    for n in 0..10_000 {
-        let p = dir.join(format!("{stem}.burnin.{n}.ass"));
-        if !p.exists() {
-            return p;
+}
+
+/// Run ffmpeg to the end. Returns its error text if it fails.
+fn run(
+    args: &[String],
+    duration_ms: i64,
+    progress: &dyn Fn(f32),
+    cancel: &AtomicBool,
+) -> AppResult<Result<(), String>> {
+    let mut child = Running(
+        program(ffmpeg_path())
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| AppError::Internal(format!("failed to launch ffmpeg: {e}")))?,
+    );
+    let errors = child.0.stderr.take().map(|e| {
+        std::thread::spawn(move || {
+            BufReader::new(e)
+                .lines()
+                .map_while(Result::ok)
+                .take(200)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    });
+    if let Some(out) = child.0.stdout.take() {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(AppError::Cancelled);
+            }
+            if let Some(us) = line.strip_prefix("out_time_us=")
+                && let Ok(us) = us.parse::<f32>()
+            {
+                progress((us / 1000.0 / duration_ms.max(1) as f32).clamp(0.0, 1.0));
+            }
         }
     }
-    // Extremely unlikely fallback: timestamp-suffixed name.
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    dir.join(format!("{stem}.burnin.{ts}.ass"))
+    let ok = child.0.wait()?.success();
+    let text = errors.and_then(|t| t.join().ok()).unwrap_or_default();
+    Ok(if ok { Ok(()) } else { Err(text) })
 }
 
-/// Shared tail: write the ASS sidecar, run ffmpeg burn-in, clean up. Errors
-/// clearly if ffmpeg is missing or the render fails.
-fn run_burnin(video_path: &str, ass: String, output: &Path, opts: &BurnInOptions) -> AppResult<()> {
-    if !Path::new(video_path).exists() {
-        return Err(AppError::VideoMissing(video_path.to_string()));
+/// Burn the captions into a copy of the video at `out`. The original is only read. A run that
+/// fails or is stopped leaves nothing behind.
+pub fn render(
+    p: &Project,
+    out: &Path,
+    small: bool,
+    progress: &dyn Fn(f32),
+    cancel: &AtomicBool,
+) -> AppResult<()> {
+    if !Path::new(&p.video_path).exists() {
+        return Err(AppError::VideoMissing(p.video_path.clone()));
     }
-
-    // Write a *temporary* ASS sidecar next to the output. We never reuse the
-    // plain `output.with_extension("ass")` name directly — a user exporting
-    // `talk.mp4` may already have a hand-edited `talk.ass` there, and we
-    // overwrite-then-delete on success, which would silently destroy it.
-    let ass_path = unique_sidecar_path(output);
-    std::fs::write(&ass_path, ass)?;
-
-    let args = build_ffmpeg_args(
-        video_path,
-        &ass_path.to_string_lossy(),
-        &output.to_string_lossy(),
-        opts,
-    );
-
-    let status = Command::new(ffmpeg_path())
-        .args(&args)
-        .status()
-        .map_err(|e| {
-            AppError::Internal(format!(
-                "failed to launch ffmpeg for burn-in: {e}. Is ffmpeg installed / bundled?"
-            ))
-        })?;
-
-    // best-effort cleanup of the temp ASS
-    let _ = std::fs::remove_file(&ass_path);
-
-    if !status.success() {
-        return Err(AppError::Internal(
-            "ffmpeg burn-in failed. If your machine lacks the chosen hardware \
-             encoder, retry with the CPU encoder."
-                .to_string(),
-        ));
+    let ass = AssFile::new(p)?;
+    let part = out.with_extension("mp4.part");
+    let result = (|| {
+        let mut last = String::new();
+        // Copy the sound as it is if MP4 can hold it, else convert it.
+        for encoder in encoders() {
+            for audio in ["copy", "aac"] {
+                let a = args(p, &ass.0, &part, encoder, small, audio);
+                match run(&a, p.video_duration_ms, progress, cancel)? {
+                    Ok(()) => return Ok(()),
+                    Err(e) if e.contains("No space left") => return Err(AppError::DiskFull),
+                    Err(e) => last = e,
+                }
+            }
+        }
+        Err(AppError::Internal(format!("ffmpeg burn-in failed: {last}")))
+    })();
+    if result.is_ok() {
+        std::fs::rename(&part, out)?;
+    } else {
+        let _ = std::fs::remove_file(&part);
     }
-    Ok(())
+    result
+}
+
+/// One frame with its caption, as JPEG: what the finished video will look like at `at_ms`.
+pub fn still(p: &Project, at_ms: i64) -> AppResult<Vec<u8>> {
+    let ass = AssFile::new(p)?;
+    let seconds = format!("{:.3}", at_ms.max(0) as f64 / 1000.0);
+    let has_picture = p.video_width > 0 && Path::new(&p.video_path).exists();
+    let mut a: Vec<String> = ["-v", "error", "-nostdin"].map(String::from).to_vec();
+    if has_picture {
+        a.extend(["-ss", &seconds, "-i", &p.video_path].map(String::from));
+    } else {
+        a.extend(["-f", "lavfi", "-i", "color=0x2A3B3F:s=1920x1080"].map(String::from));
+    }
+    // Seeking resets the clock to zero, so set it back before the captions are drawn.
+    a.extend([
+        "-vf".into(),
+        format!(
+            "setpts=PTS+{seconds}/TB,ass={},scale='min(1280,iw)':-2",
+            filter_path(&ass.0)
+        ),
+    ]);
+    a.extend(["-frames:v", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"].map(String::from));
+    let o = program(ffmpeg_path())
+        .args(&a)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| AppError::Internal(format!("failed to launch ffmpeg: {e}")))?;
+    if !o.status.success() || o.stdout.is_empty() {
+        return Err(AppError::Internal(format!(
+            "no preview: {}",
+            String::from_utf8_lossy(&o.stderr)
+        )));
+    }
+    Ok(o.stdout)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn opts() -> BurnInOptions {
-        BurnInOptions {
-            encoder: Encoder::Cpu,
-            ..Default::default()
-        }
-    }
-
     #[test]
-    fn sidecar_path_does_not_clobber_existing_ass() {
-        let dir = tempfile::tempdir().unwrap();
-        let output = dir.path().join("talk.mp4");
-        let user_ass = dir.path().join("talk.ass");
-        // The user has a hand-edited subtitle file sitting next to the output.
-        std::fs::write(&user_ass, "USER SUBTITLES").unwrap();
-
-        let sidecar = unique_sidecar_path(&output);
-        assert_ne!(
-            sidecar, user_ass,
-            "burn-in must not reuse the user's existing talk.ass as its temp sidecar"
-        );
-
-        // Writing then removing the chosen sidecar must leave talk.ass intact.
-        std::fs::write(&sidecar, "GENERATED").unwrap();
-        let _ = std::fs::remove_file(&sidecar);
+    fn awkward_paths_are_escaped_for_the_filter() {
         assert_eq!(
-            std::fs::read_to_string(&user_ass).unwrap(),
-            "USER SUBTITLES",
-            "the user's talk.ass must survive a burn-in render"
+            filter_path(Path::new("C:\\Ola's [x], y\\a.ass")),
+            "C\\\\:/Ola\\\\\\'s \\[x\\]\\, y/a.ass"
         );
     }
 
     #[test]
-    fn sidecar_path_uses_plain_name_when_free() {
-        let dir = tempfile::tempdir().unwrap();
-        let output = dir.path().join("clip.mp4");
-        // No pre-existing .ass → use the simple sibling name.
-        assert_eq!(unique_sidecar_path(&output), dir.path().join("clip.ass"));
-    }
-
-    #[test]
-    fn basic_command_has_input_filter_output() {
-        let a = build_ffmpeg_args("in.mp4", "subs.ass", "out.mp4", &opts());
-        assert_eq!(a[0], "-y");
-        let joined = a.join(" ");
-        assert!(joined.contains("-i in.mp4"));
-        assert!(joined.contains("-vf ass=subs.ass"));
-        assert!(joined.contains("-c:v libx264"));
-        assert!(joined.contains("-c:a copy"));
-        assert_eq!(a.last().unwrap(), "out.mp4");
-    }
-
-    #[test]
-    fn h265_videotoolbox_encoder_name() {
-        assert_eq!(
-            encoder_name(VideoCodec::H265, Encoder::VideoToolbox),
-            "hevc_videotoolbox"
+    fn the_small_version_is_scaled_down_and_uses_fewer_bits() {
+        let mut p = Project::sample();
+        (p.video_width, p.video_height) = (3840, 2160);
+        let a = args(
+            &p,
+            Path::new("a.ass"),
+            Path::new("o.mp4"),
+            "libx264",
+            true,
+            "copy",
         );
-        assert_eq!(encoder_name(VideoCodec::H264, Encoder::Nvenc), "h264_nvenc");
-        assert_eq!(
-            encoder_name(VideoCodec::H264, Encoder::QuickSync),
-            "h264_qsv"
-        );
-    }
-
-    #[test]
-    fn scale_and_crop_added_for_vertical_target() {
-        let o = BurnInOptions {
-            encoder: Encoder::Cpu,
-            out_width: Some(1080),
-            out_height: Some(1920),
-            ..Default::default()
-        };
-        let a = build_ffmpeg_args("in.mp4", "s.ass", "out.mp4", &o);
-        let vf = arg_after(&a, "-vf").unwrap();
-        assert!(vf.contains("scale=1080:1920:force_original_aspect_ratio=increase"));
-        assert!(vf.contains("crop=1080:1920"));
-        assert!(
-            vf.contains("ass=s.ass"),
-            "ass filter still present after scale/crop"
-        );
-        // ass must come AFTER scale/crop so captions render at output res
-        let scale_pos = vf.find("scale").unwrap();
-        let ass_pos = vf.find("ass=").unwrap();
-        assert!(scale_pos < ass_pos);
-    }
-
-    #[test]
-    fn bitrate_added_when_set() {
-        let o = BurnInOptions {
-            encoder: Encoder::Cpu,
-            bitrate_kbps: Some(8000),
-            ..Default::default()
-        };
-        let a = build_ffmpeg_args("in.mp4", "s.ass", "out.mp4", &o);
-        assert_eq!(arg_after(&a, "-b:v").as_deref(), Some("8000k"));
-    }
-
-    #[test]
-    fn no_bitrate_flag_when_unset() {
-        let a = build_ffmpeg_args("in.mp4", "s.ass", "out.mp4", &opts());
-        assert!(!a.iter().any(|x| x == "-b:v"));
-    }
-
-    #[test]
-    fn clip_adds_ss_and_t() {
-        let o = BurnInOptions {
-            encoder: Encoder::Cpu,
-            clip_start_ms: Some(2000),
-            clip_end_ms: Some(7000),
-            ..Default::default()
-        };
-        let a = build_ffmpeg_args("in.mp4", "s.ass", "out.mp4", &o);
-        // -ss before -i, -t after
-        assert_eq!(arg_after(&a, "-ss").as_deref(), Some("2.000"));
-        assert_eq!(arg_after(&a, "-t").as_deref(), Some("5.000"));
-        let ss_pos = a.iter().position(|x| x == "-ss").unwrap();
-        let i_pos = a.iter().position(|x| x == "-i").unwrap();
-        assert!(ss_pos < i_pos, "-ss should precede -i for fast seek");
-    }
-
-    #[test]
-    fn windows_path_escaped_in_filter() {
-        let a = build_ffmpeg_args("in.mp4", "C:\\Users\\me\\subs.ass", "out.mp4", &opts());
-        let vf = arg_after(&a, "-vf").unwrap();
-        // colon escaped, backslashes → forward slashes
-        assert!(vf.contains("ass=C\\:/Users/me/subs.ass"), "got {vf}");
-    }
-
-    #[test]
-    fn default_encoder_matches_platform() {
-        let e = default_encoder();
-        if cfg!(target_os = "macos") {
-            assert_eq!(e, Encoder::VideoToolbox);
-        } else if cfg!(target_os = "windows") {
-            assert_eq!(e, Encoder::Nvenc);
-        } else {
-            assert_eq!(e, Encoder::Cpu);
-        }
-    }
-
-    // ── Karaoke burn-in (E4a) ──────────────────────────────────────────────
-
-    /// Build a one-video project whose single caption carries per-word timing.
-    fn karaoke_project(video_path: &str) -> crate::model::Project {
-        use crate::model::{Caption, ExportConfig, Project, ProjectMeta, Style, Word};
-        Project {
-            id: "p".into(),
-            name: "karaoke".into(),
-            video_path: video_path.into(),
-            video_content_hash: "h".into(),
-            video_duration_ms: 4_000,
-            video_width: 320,
-            video_height: 180,
-            video_fps: 25.0,
-            audio_wav_path: None,
-            language: "no".into(),
-            default_style: Style::broadcast_news(),
-            context_description: None,
-            captions: vec![Caption {
-                id: "c1".into(),
-                start_ms: 200,
-                end_ms: 3_600,
-                words: vec![
-                    Word::new("Nåde", 200, 900, 96.0),
-                    Word::new("og", 950, 1_400, 88.0),
-                    // Deliberately low confidence — exercises the tint branch.
-                    Word::new("fred", 1_500, 3_600, 31.0),
-                ],
-                speaker_id: None,
-                style_id: None,
-                notes: None,
-                ai_generated: true,
-                last_edited_at: 0,
-                track_id: None,
-            }],
-            speakers: vec![],
-            glossary: vec![],
-            clips: vec![],
-            talk_summary: None,
-            export_config: ExportConfig {
-                karaoke: Some(crate::services::karaoke::KaraokeOptions {
-                    enabled: true,
-                    style: crate::services::karaoke::KaraokeStyle::Sweep,
-                    confidence_tint: true,
-                    ..Default::default()
-                }),
-                ..ExportConfig::default()
-            },
-            project_meta: ProjectMeta::default(),
-            created_at: 0,
-            updated_at: 0,
-            media: vec![],
-            tracks: vec![],
-            timeline_items: vec![],
-        }
-    }
-
-    /// Live end-to-end: libass must ACCEPT our karaoke ASS. The `\k`/`\kf`
-    /// grammar is not validated by any unit test — a malformed tag makes libass
-    /// drop the line (or the whole script) SILENTLY, and ffmpeg still exits 0
-    /// with a clean-looking video. So this test drives the real
-    /// `burnin::render` (which writes the sidecar from `export::write_ass`,
-    /// i.e. the production path) over a synthesised source and proves ffmpeg
-    /// accepted the filtergraph and produced a video stream.
-    ///
-    /// Visual correctness (which word is lit at which frame) is asserted
-    /// structurally by the ASS snapshot tests in `services::export` plus the
-    /// timing invariants in `services::karaoke` — not by sampling pixels.
-    ///
-    /// Synthesises its own input, so no sample asset is needed:
-    /// ```sh
-    /// cargo test karaoke_captions_burn_in_with_real_ffmpeg -- --ignored --nocapture
-    /// ```
-    #[test]
-    #[ignore = "needs ffmpeg/ffprobe on PATH"]
-    fn karaoke_captions_burn_in_with_real_ffmpeg() {
-        let dir = tempfile::tempdir().unwrap();
-        let src = dir.path().join("src.mp4");
-        let status = Command::new("ffmpeg")
-            .args([
-                "-f",
-                "lavfi",
-                "-i",
-                "testsrc=size=320x180:rate=25:duration=4",
-                "-pix_fmt",
-                "yuv420p",
-                "-y",
-            ])
-            .arg(&src)
-            .status()
-            .expect("spawn ffmpeg");
-        assert!(status.success(), "could not synthesise the test source");
-
-        let project = karaoke_project(&src.to_string_lossy());
-        // Premise: the sidecar this render writes really is karaoke'd.
-        let ass = crate::services::export::write_ass(&project);
-        assert!(
-            ass.contains("{\\kf"),
-            "the project must render karaoke tags: {ass}"
-        );
-
-        let out = dir.path().join("burned.mp4");
-        render(
-            &project,
-            &out,
-            &BurnInOptions {
-                encoder: Encoder::Cpu,
-                ..Default::default()
-            },
-        )
-        .expect("ffmpeg burn-in of a karaoke caption succeeds");
-        assert!(out.exists(), "burn-in wrote {}", out.display());
-
-        let probe = Command::new("ffprobe")
-            .args(["-v", "error", "-print_format", "json", "-show_streams"])
-            .arg(&out)
-            .output()
-            .expect("spawn ffprobe");
-        let meta =
-            crate::services::video::parse_ffprobe_json(&String::from_utf8_lossy(&probe.stdout))
-                .expect("ffprobe json parses");
-        assert!(
-            meta.video_codec.is_some(),
-            "the burned output must carry a video stream"
-        );
-        assert_eq!(meta.width, 320);
-        assert_eq!(meta.height, 180);
-    }
-
-    // helper: value following a flag in the arg vector
-    fn arg_after(args: &[String], flag: &str) -> Option<String> {
-        args.iter()
-            .position(|a| a == flag)
-            .and_then(|i| args.get(i + 1).cloned())
+        assert!(a.iter().any(|x| x.starts_with("scale=-2:1080,")));
+        assert!(bitrate(&p, true) < bitrate(&p, false));
     }
 }

@@ -7,24 +7,6 @@
 //! 1080x1920 at export. Preview and canvas said one thing, the render did
 //! another.
 //!
-//! ── What was MEASURED here, not assumed ─────────────────────────────────────
-//! Both halves of the fix rest on one empirical fact, and this file re-proves
-//! it on every run rather than trusting a changelog:
-//!
-//!   1. `probe()` must report the DISPLAY size (w/h swapped for 90/270),
-//!      because that is the size everything downstream sees.
-//!   2. The filtergraph must NOT rotate again. ffmpeg auto-rotates on decode,
-//!      and — this is the part worth measuring — it does so INSIDE
-//!      `-filter_complex` too: a stream ffprobe reports as `320x120` arrives
-//!      at `[0:v]` already transposed to `120x320`. A `transpose=` in
-//!      `transform_filters` would therefore turn the picture twice.
-//!
-//! The test renders through the REAL `build_filter_complex` and reads the
-//! pixels back: the fixture is a two-colour split whose orientation is
-//! unambiguous (red/green side by side before rotation, one above the other
-//! after it), so a missing rotation, a double rotation, or a rotation in the
-//! wrong direction each land a different colour under the probe.
-//!
 //! Run (needs `ffmpeg`/`ffprobe` on PATH; generates its own fixtures):
 //! ```sh
 //! cargo test --manifest-path src-tauri/Cargo.toml \
@@ -34,12 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sundayedit_lib::services::video::{parse_ffprobe_json, probe};
-
-mod common;
-use common::{
-    TrackKind, Transform, canvas_settings, item, media_sized, project, sample_rgb, track,
-};
+use sundayedit_lib::services::video::probe;
 
 // ── fixtures ─────────────────────────────────────────────────────────────────
 
@@ -171,128 +148,4 @@ fn probe_reports_the_display_frame_not_the_coded_one() {
         let _ = std::fs::remove_file(&rotated);
     }
     let _ = std::fs::remove_file(&land);
-}
-
-/// The compose graph must not rotate a rotated source a SECOND time.
-///
-/// A 320x120 red|green split, stamped `rotate=90`, composed onto a canvas of
-/// the probed (display) size. If ffmpeg's decode-side auto-rotation reaches
-/// the filtergraph — the thing this asserts — the frame arrives 120x320 with
-/// the colours stacked, fits the canvas edge-to-edge, and the probes below
-/// find one colour on top of the other. If the graph rotated as well, the
-/// picture would be back to side-by-side (or upside down) and the probes swap.
-#[test]
-#[ignore = "needs ffmpeg/ffprobe on PATH (generates its own fixtures)"]
-fn a_rotated_source_composes_upright_without_the_graph_rotating_it() {
-    let land = tmp("sundayedit_rot2_land.mp4");
-    let rotated = tmp("sundayedit_rot2_90.mp4");
-    let out = tmp("sundayedit_rot2_out.mp4");
-    generate_split(&land);
-    stamp_rotation(&land, &rotated, 90);
-
-    let m = probe(&rotated).expect("probe");
-    let (w, h) = (m.width, m.height);
-    assert_eq!((w as i64, h as i64), (SRC_H, SRC_W), "portrait after probe");
-
-    // Canvas = the probed display frame, which is what the frontend derives
-    // its project geometry from.
-    let settings = canvas_settings(w, h, 25.0);
-    let p = project(
-        vec![media_sized("m1", &rotated.to_string_lossy(), w, h, 2_000)],
-        vec![track("t1", TrackKind::Video, 0)],
-        vec![item("a", "t1", "m1", 0, 0, 2_000, Transform::default())],
-        w,
-        h,
-    );
-    let _ = std::fs::remove_file(&out);
-    let args = sundayedit_lib::services::compose::build_filter_complex(
-        &p,
-        &settings,
-        None,
-        &out.to_string_lossy(),
-    )
-    .expect("composable");
-    let res = Command::new("ffmpeg")
-        .args(&args)
-        .output()
-        .expect("spawn ffmpeg (compose)");
-    assert!(
-        res.status.success(),
-        "compose failed; argv {args:?}\n{}",
-        String::from_utf8_lossy(&res.stderr)
-    );
-
-    // The rendered frame is the display frame, edge to edge.
-    let probe_out = Command::new("ffprobe")
-        .args(["-v", "error", "-print_format", "json", "-show_streams"])
-        .arg(&out)
-        .output()
-        .expect("spawn ffprobe");
-    let om = parse_ffprobe_json(&String::from_utf8_lossy(&probe_out.stdout)).expect("probe output");
-    assert_eq!(
-        (om.width, om.height),
-        (w, h),
-        "rendered at the display frame"
-    );
-
-    // The REFERENCE orientation: a plain transcode, which is ffmpeg's own
-    // (and any player's) idea of which way up this clip goes. Comparing
-    // against it rather than against a hand-written "red ends up on top"
-    // keeps the test honest about the one thing it is really asserting —
-    // the compose graph rotates the picture exactly as many times as a plain
-    // decode does, i.e. once, by ffmpeg, and not again by us.
-    let reference = tmp("sundayedit_rot2_ref.mp4");
-    let _ = std::fs::remove_file(&reference);
-    let st = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
-        .arg(&rotated)
-        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-an"])
-        .arg(&reference)
-        .status()
-        .expect("spawn ffmpeg (reference transcode)");
-    assert!(st.success(), "reference transcode failed");
-
-    let s = 24i64;
-    let cx = w as i64 / 2 - s / 2;
-    let ref_top = sample_rgb(&reference, 1.0, cx, h as i64 / 4, s, s);
-    let ref_bottom = sample_rgb(&reference, 1.0, cx, h as i64 * 3 / 4, s, s);
-    // Guard against a vacuous comparison: the two halves must really differ,
-    // and they must be STACKED (a source that never got rotated would still
-    // have red beside green, and both probes would read the same).
-    assert!(
-        (ref_top.0 - ref_bottom.0).abs() > 60.0 || (ref_top.1 - ref_bottom.1).abs() > 60.0,
-        "the reference must show two distinct halves stacked vertically, \
-         got top {ref_top:?} bottom {ref_bottom:?}"
-    );
-
-    let top = sample_rgb(&out, 1.0, cx, h as i64 / 4, s, s);
-    let bottom = sample_rgb(&out, 1.0, cx, h as i64 * 3 / 4, s, s);
-    let close = |a: (f64, f64, f64), b: (f64, f64, f64)| {
-        (a.0 - b.0).abs() < 30.0 && (a.1 - b.1).abs() < 30.0 && (a.2 - b.2).abs() < 30.0
-    };
-    assert!(
-        close(top, ref_top),
-        "the composed frame's TOP must match a plain decode's top — a second \
-         rotation in the filtergraph would swap it. compose {top:?} vs reference {ref_top:?}"
-    );
-    assert!(
-        close(bottom, ref_bottom),
-        "the composed frame's BOTTOM must match a plain decode's bottom. \
-         compose {bottom:?} vs reference {ref_bottom:?}"
-    );
-
-    // …and the halves are stacked, not side by side: left and right of the
-    // same row read the same colour.
-    let row = h as i64 / 4;
-    let left = sample_rgb(&out, 1.0, 4, row, s, s);
-    let right = sample_rgb(&out, 1.0, w as i64 - s - 4, row, s, s);
-    assert!(
-        close(left, right),
-        "a row of the composed frame must be one colour (the picture is \
-         rotated, not letterboxed side by side): left {left:?} right {right:?}"
-    );
-
-    for f in [&land, &rotated, &out, &reference] {
-        let _ = std::fs::remove_file(f);
-    }
 }

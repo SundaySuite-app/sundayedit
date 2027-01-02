@@ -3,556 +3,166 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>
-      SundayEdit — AI captions, broadcast-ready in a fraction of the time
-    </title>
+    <title>SundayEdit: captions that ask when they are unsure</title>
     <meta
       name="description"
-      content="SundayEdit is a desktop AI captioning app for Mac and Windows. The AI does 92% of the work and shows you exactly where the last 8% needs a glance. Local-first, privacy-first, polished export."
+      content="SundayEdit writes captions on your own Mac or PC and asks you about the words it is not sure of. Norwegian and English. Nothing is uploaded."
     />
-    <meta name="theme-color" content="#06080a" />
-
-    <!-- Open Graph -->
+    <meta name="theme-color" content="#12191c" />
     <meta property="og:type" content="website" />
     <meta
       property="og:title"
-      content="SundayEdit — captions, broadcast-ready, fast"
+      content="SundayEdit: captions that ask when they are unsure"
     />
     <meta
       property="og:description"
-      content="The AI does 92% of the captioning. You fix only the 8% it flags. Local Whisper by default — your video never leaves your machine."
+      content="Two models listen on your own machine. Where they disagree, you get a short question."
     />
-
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23060809'/%3E%3Crect x='7' y='13' width='12' height='3' rx='1.5' fill='%2356d3c8'/%3E%3Crect x='7' y='19' width='18' height='3' rx='1.5' fill='%23e8a13c'/%3E%3C/svg%3E"
-    />
-
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b2529'/%3E%3Crect x='6' y='12' width='20' height='4' fill='%23f0f4f4'/%3E%3Crect x='6' y='19' width='11' height='4' fill='%23ffd84d'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
-    <div class="grain" aria-hidden="true"></div>
-
-    <!-- ───────────────────────── Nav ───────────────────────── -->
-    <header class="nav" id="top">
-      <a class="brand" href="#top" aria-label="SundayEdit home">
-        <svg
-          class="brand-mark"
-          viewBox="0 0 32 32"
-          width="26"
-          height="26"
-          aria-hidden="true"
-        >
-          <rect width="32" height="32" rx="8" fill="var(--mark-bg)" />
-          <rect
-            x="7"
-            y="12.5"
-            width="12"
-            height="3"
-            rx="1.5"
-            fill="var(--accent-400)"
-          />
-          <rect
-            x="7"
-            y="18.5"
-            width="18"
-            height="3"
-            rx="1.5"
-            fill="var(--amber)"
-          />
-        </svg>
-        <span class="brand-word">Sunday<strong>Edit</strong></span>
-      </a>
-
-      <nav class="nav-links" aria-label="Primary">
-        <a href="#feature-confidence">Confidence</a>
-        <a href="#feature-context">Context</a>
-        <a href="#how">How it works</a>
-        <a href="#compare">Compare</a>
-      </nav>
-
-      <div class="nav-cta">
-        <a class="btn btn-ghost" href="#download">Download</a>
-      </div>
-
-      <button
-        class="nav-toggle"
-        aria-label="Menu"
-        aria-expanded="false"
-        id="navToggle"
-      >
-        <span></span><span></span>
-      </button>
+    <header>
+      <a class="name" href="#top">SundayEdit</a>
+      <a href="#get">Get it</a>
     </header>
 
-    <main>
-      <!-- ───────────────────────── Hero ───────────────────────── -->
+    <main id="top">
       <section class="hero">
-        <div class="hero-glow" aria-hidden="true"></div>
-        <div class="hero-inner">
-          <div class="hero-copy">
-            <p class="eyebrow reveal">
-              <span class="dot"></span> Desktop AI captioning · macOS &amp;
-              Windows
-            </p>
-            <h1 class="reveal" style="--d: 1">
-              From raw footage to <em>broadcast-ready</em> captions, in a
-              fraction of the time.
-            </h1>
-            <p class="lede reveal" style="--d: 2">
-              The AI does <strong>92%</strong> of the work — and tells you
-              exactly where the last <strong>8%</strong> needs a glance. Local
-              by default. Your video never leaves your machine.
-            </p>
-            <div class="hero-actions reveal" style="--d: 3">
-              <a class="btn btn-primary" href="#download">
-                <svg
-                  viewBox="0 0 16 16"
-                  width="15"
-                  height="15"
-                  aria-hidden="true"
-                >
-                  <path
-                    fill="currentColor"
-                    d="M11.18 8.6c-.02-1.6 1.3-2.37 1.36-2.41-.74-1.09-1.9-1.24-2.31-1.25-.98-.1-1.92.58-2.42.58-.5 0-1.27-.57-2.09-.55-1.07.02-2.06.62-2.61 1.58-1.11 1.93-.28 4.79.8 6.36.53.77 1.16 1.63 1.98 1.6.8-.03 1.1-.51 2.06-.51.96 0 1.23.51 2.07.5.86-.02 1.4-.78 1.92-1.56.6-.89.85-1.76.86-1.8-.02-.01-1.65-.63-1.67-2.5Zm-1.6-4.6c.44-.53.74-1.27.66-2-.64.03-1.4.42-1.86.95-.41.47-.77 1.22-.67 1.94.71.05 1.43-.36 1.87-.89Z"
-                  />
-                </svg>
-                Download for macOS
-              </a>
-              <a class="btn btn-secondary" href="#download">
-                <svg
-                  viewBox="0 0 16 16"
-                  width="14"
-                  height="14"
-                  aria-hidden="true"
-                >
-                  <path
-                    fill="currentColor"
-                    d="M0 2.3 6.5 1.4v6.16H0Zm0 11.4 6.5.89V7.9H0Zm7.2.99L16 16V7.9H7.2Zm0-13.4v6.27H16V0Z"
-                  />
-                </svg>
-                for Windows
-              </a>
-              <a class="btn btn-text" href="#how">How it works →</a>
+        <div>
+          <h1>Captions that ask when they are unsure</h1>
+          <p class="lead">
+            Speech models get words wrong without saying so. SundayEdit listens
+            with two of them, and where they disagree it asks you. One short
+            question at a time, with the sound.
+          </p>
+          <p>
+            It all happens on your own Mac or PC. Your recording is never
+            uploaded.
+          </p>
+        </div>
+
+        <div class="app" id="demo">
+          <p class="lines" id="lines">
+            <span class="line"
+              >Welcome to the <mark data-word>Bergan</mark> choir.</span
+            >
+            <span class="line"
+              >We have sung in <mark data-word>Bergan</mark> since 1974.</span
+            >
+          </p>
+          <div class="card" id="card">
+            <p class="q">Which word is this?</p>
+            <p class="where">The same doubt in 2 places</p>
+            <div class="answers">
+              <button type="button" data-answer="Bergen">
+                <kbd>1</kbd> Bergen
+                <small>the second listener heard this</small>
+              </button>
+              <button type="button" data-answer="Bergan">
+                <kbd>2</kbd> Bergan <small>as it is now</small>
+              </button>
+              <button type="button" data-answer="">
+                <kbd>3</kbd> Skip <small>stays yellow</small>
+              </button>
             </div>
-            <p class="trust reveal" style="--d: 4">
-              Loved by editors, podcasters, educators, journalists &amp; church
-              teams.
-            </p>
           </div>
-
-          <!-- Interactive killer-feature demo -->
-          <figure class="demo reveal" style="--d: 3" aria-labelledby="demoCap">
-            <div class="demo-chrome">
-              <span class="demo-dots"><i></i><i></i><i></i></span>
-              <span class="demo-title">talk-final.mov</span>
-              <span class="demo-tc" id="tc">00:02:14:08</span>
-            </div>
-
-            <div class="demo-body">
-              <div class="wave" aria-hidden="true">
-                <!-- bars filled by JS -->
-              </div>
-
-              <p class="caption" id="captionLine" aria-live="polite">
-                <!-- words injected by JS so the threshold demo can drive them -->
-              </p>
-
-              <div class="threshold">
-                <label for="thr">
-                  Review threshold
-                  <span class="thr-val" id="thrVal">85</span>
-                </label>
-                <input id="thr" type="range" min="40" max="99" value="85" />
-                <p class="thr-note">
-                  <strong id="flagCount">3</strong>
-                  <span>words need a glance — the rest you don’t touch.</span>
-                </p>
-              </div>
-            </div>
-            <figcaption id="demoCap" class="visually-hidden">
-              An interactive caption where words below the chosen confidence
-              threshold are highlighted for review.
-            </figcaption>
-          </figure>
+          <p class="after" id="after" aria-live="polite"></p>
         </div>
       </section>
 
-      <!-- ───────────────── Innovation #1 — Confidence ───────────────── -->
-      <section class="feature" id="feature-confidence">
-        <div class="feature-grid">
-          <div class="feature-copy">
-            <p class="kicker">The genuine innovation №1</p>
-            <h2>
-              You don’t read the whole transcript. You read the
-              <span class="hl-amber">amber</span>.
-            </h2>
-            <p class="body">
-              Every word carries a confidence score from the speech model.
-              SundayEdit paints them as colour-coded highlights: the 92% it’s
-              sure about stays clean, the uncertain 8% glows. Press
-              <kbd>Tab</kbd> to jump straight to the next word that needs you.
-              Human review gets <strong>10× faster</strong> — because you stop
-              proof-reading what was already right.
-            </p>
-            <ul class="ticks">
-              <li>
-                Per-word scores, empirically calibrated against labelled
-                transcripts.
-              </li>
-              <li>
-                Colour-blind safe — every tint is paired with an underline.
-              </li>
-              <li>A live threshold so you decide how careful to be.</li>
-            </ul>
-          </div>
-
-          <div class="legend-card">
-            <p class="legend-title">Confidence tiers</p>
-            <ul class="legend">
-              <li>
-                <span class="swatch t1"></span><b>Confident</b
-                ><i>85–100 · leave it</i>
-              </li>
-              <li>
-                <span class="swatch t2"></span><b>Slightly unsure</b
-                ><i>70–84 · skim</i>
-              </li>
-              <li>
-                <span class="swatch t3"></span><b>Unsure</b
-                ><i>50–69 · glance</i>
-              </li>
-              <li>
-                <span class="swatch t4"></span><b>Very unsure</b
-                ><i>0–49 · fix</i>
-              </li>
-            </ul>
-            <div class="legend-foot">
-              <span class="mono">92%</span> handled for you
-              <span class="legend-bar"><i style="width: 92%"></i></span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ───────────────── Innovation #2 — Context ───────────────── -->
-      <section class="feature alt" id="feature-context">
-        <div class="feature-grid reverse">
-          <div class="feature-copy">
-            <p class="kicker">The genuine innovation №2</p>
-            <h2>Tell it what the video is about. Watch the names land.</h2>
-            <p class="body">
-              Before transcription, prime SundayEdit with the topic, the
-              speakers, the jargon and the foreign words. Whisper biases
-              recognition toward your glossary — so names and terms come out
-              right the first time, no manual find-and-replace.
-            </p>
-
-            <div class="ba">
-              <div class="ba-row before">
-                <span class="ba-tag">Without context</span>
-                <p>
-                  “…a talk on <u class="bad">kerigma</u> and
-                  <u class="bad">soterology</u>…”
-                </p>
-              </div>
-              <div class="ba-arrow" aria-hidden="true">→</div>
-              <div class="ba-row after">
-                <span class="ba-tag">With glossary</span>
-                <p>
-                  “…a talk on <u class="good">kerygma</u> and
-                  <u class="good">soteriology</u>…”
-                </p>
-              </div>
-            </div>
-
-            <div class="chips" aria-label="Example glossary">
-              <span class="chip">Bultmann</span>
-              <span class="chip">kerygma</span>
-              <span class="chip">soteriology</span>
-              <span class="chip">Nicaea</span>
-              <span class="chip add">+ add term</span>
-            </div>
-          </div>
-
-          <div class="feature-copy secondary">
-            <p class="kicker">Privacy, by architecture</p>
-            <h2 class="sm">The file never leaves your machine.</h2>
-            <p class="body">
-              Local Whisper runs entirely on your Mac or PC — offline, nothing
-              uploaded, nothing per-minute. Cloud transcription exists for when
-              you want it: off by default, opt-in, with explicit consent.
-              Privacy isn’t a setting here, it’s the default path.
-            </p>
-            <p class="body muted">
-              API keys live in the OS keychain. The project file is a local
-              SQLite database. No account required to caption a video.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      <!-- ───────────────── Promises grid ───────────────── -->
-      <section class="promises">
-        <header class="section-head">
-          <p class="kicker">Why teams switch</p>
-          <h2>
-            One focused tool that respects your footage, your time and your
-            wallet.
-          </h2>
-        </header>
-        <div class="cards">
-          <article class="card reveal">
-            <span class="card-ic">◐</span>
-            <h3>Local-first &amp; private</h3>
+      <section>
+        <h2>From recording to captions</h2>
+        <ol>
+          <li>
+            <h3>Add recordings</h3>
             <p>
-              On-device Whisper by default. Works offline. The video stays put.
-            </p>
-          </article>
-          <article class="card reveal" style="--d: 1">
-            <span class="card-ic">⌁</span>
-            <h3>An editor that feels instant</h3>
-            <p>
-              No spinners during normal editing. Inline word edits, undo, focus
-              mode.
-            </p>
-          </article>
-          <article class="card reveal" style="--d: 2">
-            <span class="card-ic">⎙</span>
-            <h3>Broadcast-grade export</h3>
-            <p>
-              SRT, VTT, ASS, TXT, JSON, DOCX — plus styled burn-in to MP4,
-              pixel-for-pixel.
-            </p>
-          </article>
-          <article class="card reveal" style="--d: 3">
-            <span class="card-ic">≈</span>
-            <h3>A third of the price</h3>
-            <p>
-              The captioning power of a Pro suite, without the subscription or
-              the bloat.
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <!-- ───────────────── How it works ───────────────── -->
-      <section class="how" id="how">
-        <header class="section-head">
-          <p class="kicker">From import to export</p>
-          <h2>Four steps. Most of them, the AI handles.</h2>
-        </header>
-        <ol class="steps">
-          <li class="reveal">
-            <span class="step-n">01</span>
-            <h3>Drop in your video</h3>
-            <p>
-              MP4, MOV, MKV, WebM — or audio. SundayEdit reads it locally and
-              extracts the waveform.
+              One or a whole queue. Say which language is spoken. Words you have
+              confirmed before are remembered.
             </p>
           </li>
-          <li class="reveal" style="--d: 1">
-            <span class="step-n">02</span>
-            <h3>Transcribe on your machine</h3>
+          <li>
+            <h3>Leave it alone</h3>
             <p>
-              Pick a Whisper model, add your context &amp; glossary, and let it
-              run. Offline, private.
+              Two models listen, one after the other, and the voices are told
+              apart. Close the app if you like: it goes on where it was.
             </p>
           </li>
-          <li class="reveal" style="--d: 2">
-            <span class="step-n">03</span>
-            <h3>Fix only the amber</h3>
+          <li>
+            <h3>Answer</h3>
             <p>
-              Tab through the words the model flagged. Accept alternates, retime
-              on the timeline.
+              Press a number, write the word yourself, or skip. One answer goes
+              for every place with the same doubt.
             </p>
           </li>
-          <li class="reveal" style="--d: 3">
-            <span class="step-n">04</span>
-            <h3>Style &amp; export</h3>
+          <li>
+            <h3>Finish</h3>
             <p>
-              Design the look, preview WYSIWYG, then export a sidecar or burn it
-              into the video.
+              Correct, choose a look, translate, and save as SRT, VTT, ASS, Word
+              or text, or as a video with the captions in the picture.
             </p>
           </li>
         </ol>
       </section>
 
-      <!-- ───────────────── Compare ───────────────── -->
-      <section class="compare" id="compare">
-        <header class="section-head">
-          <p class="kicker">Where it fits</p>
-          <h2>Built to do one thing better than tools that do ten things.</h2>
-        </header>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col"></th>
-                <th scope="col" class="me">SundayEdit</th>
-                <th scope="col">Premiere Pro</th>
-                <th scope="col">Descript</th>
-                <th scope="col">CapCut</th>
-                <th scope="col">Veed.io</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Caption-first focus</th>
-                <td class="me yes">●</td>
-                <td>○</td>
-                <td class="half">◐</td>
-                <td>○</td>
-                <td class="half">◐</td>
-              </tr>
-              <tr>
-                <th scope="row">Per-word confidence review</th>
-                <td class="me yes">●</td>
-                <td>○</td>
-                <td>○</td>
-                <td>○</td>
-                <td>○</td>
-              </tr>
-              <tr>
-                <th scope="row">Runs offline / local</th>
-                <td class="me yes">●</td>
-                <td class="half">◐</td>
-                <td>○</td>
-                <td class="half">◐</td>
-                <td>○</td>
-              </tr>
-              <tr>
-                <th scope="row">No required upload</th>
-                <td class="me yes">●</td>
-                <td class="yes">●</td>
-                <td>○</td>
-                <td class="half">◐</td>
-                <td>○</td>
-              </tr>
-              <tr>
-                <th scope="row">Desktop-native performance</th>
-                <td class="me yes">●</td>
-                <td class="yes">●</td>
-                <td class="yes">●</td>
-                <td class="yes">●</td>
-                <td>○</td>
-              </tr>
-              <tr>
-                <th scope="row">Fair, focused price</th>
-                <td class="me yes">●</td>
-                <td>○</td>
-                <td class="half">◐</td>
-                <td class="yes">●</td>
-                <td class="half">◐</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="legend-inline">
-          <span class="yes">●</span> Yes &nbsp;
-          <span class="half">◐</span> Partial &nbsp; <span>○</span> No
-        </p>
+      <section class="promises">
+        <h2>What it will not do</h2>
+        <dl>
+          <div>
+            <dt>Change a word behind your back</dt>
+            <dd>
+              The AI can only ask. Text changes when you answer, when you edit,
+              or when you have confirmed the word in your own list.
+            </dd>
+          </div>
+          <div>
+            <dt>Send your recording anywhere</dt>
+            <dd>
+              The network is used to fetch models and updates. After that you
+              can turn it off.
+            </dd>
+          </div>
+          <div>
+            <dt>Find every mistake</dt>
+            <dd>
+              When both models hear the same wrong word, nothing is asked. Read
+              the captions through before you publish. The measurements are in
+              <a
+                href="https://github.com/SundaySuite-app/sundayedit/blob/main/docs/CALIBRATION.md"
+                >the project’s own notes</a
+              >.
+            </dd>
+          </div>
+        </dl>
       </section>
 
-      <!-- ───────────────── Download / CTA ───────────────── -->
-      <section class="cta" id="download">
-        <div class="cta-glow" aria-hidden="true"></div>
-        <div class="cta-inner reveal">
-          <p class="kicker center">Free to try</p>
-          <h2>Caption your next video before your coffee’s cold.</h2>
-          <p class="lede center">
-            One download. No account. Local Whisper included — bring your own
-            cloud key only if you want it.
-          </p>
-          <div class="hero-actions center">
-            <a
-              class="btn btn-primary"
-              href="https://github.com/richardfossland/sundayedit/releases/latest"
-            >
-              <svg
-                viewBox="0 0 16 16"
-                width="15"
-                height="15"
-                aria-hidden="true"
-              >
-                <path
-                  fill="currentColor"
-                  d="M11.18 8.6c-.02-1.6 1.3-2.37 1.36-2.41-.74-1.09-1.9-1.24-2.31-1.25-.98-.1-1.92.58-2.42.58-.5 0-1.27-.57-2.09-.55-1.07.02-2.06.62-2.61 1.58-1.11 1.93-.28 4.79.8 6.36.53.77 1.16 1.63 1.98 1.6.8-.03 1.1-.51 2.06-.51.96 0 1.23.51 2.07.5.86-.02 1.4-.78 1.92-1.56.6-.89.85-1.76.86-1.8-.02-.01-1.65-.63-1.67-2.5Zm-1.6-4.6c.44-.53.74-1.27.66-2-.64.03-1.4.42-1.86.95-.41.47-.77 1.22-.67 1.94.71.05 1.43-.36 1.87-.89Z"
-                />
-              </svg>
-              Download for macOS
-            </a>
-            <a
-              class="btn btn-secondary"
-              href="https://github.com/richardfossland/sundayedit/releases/latest"
-            >
-              <svg
-                viewBox="0 0 16 16"
-                width="14"
-                height="14"
-                aria-hidden="true"
-              >
-                <path
-                  fill="currentColor"
-                  d="M0 2.3 6.5 1.4v6.16H0Zm0 11.4 6.5.89V7.9H0Zm7.2.99L16 16V7.9H7.2Zm0-13.4v6.27H16V0Z"
-                />
-              </svg>
-              Download for Windows
-            </a>
-          </div>
-          <p class="trust center">
-            Signed &amp; notarized · auto-updates · Apple Silicon + Intel
-          </p>
-        </div>
+      <section id="get">
+        <h2>Get it</h2>
+        <p>
+          SundayEdit is free and open source, and version 1.0 is on its way as a
+          beta. Finished versions are on
+          <a href="https://github.com/SundaySuite-app/sundayedit/releases"
+            >the release page</a
+          >.
+        </p>
+        <ul>
+          <li>macOS 13.3 or newer, or Windows 10 or newer</li>
+          <li>2 to 8 GB of disk for the models</li>
+          <li>Norwegian and English speech</li>
+          <li>
+            On Intel Macs it listens once instead of twice, and does not
+            translate or tell voices apart
+          </li>
+        </ul>
       </section>
     </main>
 
-    <!-- ───────────────── Footer ───────────────── -->
-    <footer class="footer">
-      <div class="footer-inner">
-        <div class="footer-brand">
-          <span class="brand-word">Sunday<strong>Edit</strong></span>
-          <p>
-            AI captioning that surfaces uncertainty instead of hiding it. Part
-            of the Sunday suite.
-          </p>
-        </div>
-        <nav class="footer-cols" aria-label="Footer">
-          <div>
-            <h4>Product</h4>
-            <a href="#feature-confidence">Confidence review</a>
-            <a href="#feature-context">Context &amp; glossary</a>
-            <a href="#how">How it works</a>
-            <a href="#compare">Compare</a>
-          </div>
-          <div>
-            <h4>Get it</h4>
-            <a href="#download">Download for Mac</a>
-            <a href="#download">Download for Windows</a>
-            <a href="https://github.com/richardfossland/sundayedit/releases"
-              >Release notes</a
-            >
-          </div>
-          <div>
-            <h4>Trust</h4>
-            <a href="#feature-context">Privacy</a>
-            <a href="#">Local-first</a>
-            <a href="#">Open formats</a>
-          </div>
-        </nav>
-      </div>
-      <div class="footer-base">
-        <span>© <span id="year">2026</span> SundayEdit</span>
-        <span class="mono">SRT · VTT · ASS · burn-in</span>
-      </div>
+    <footer>
+      Part of <a href="https://sundaysuite.app">SundaySuite</a>. Made in Norway.
     </footer>
-
     <script src="main.js"></script>
   </body>
 </html>

@@ -8,11 +8,17 @@
 //! transcription, model download or LLM request — so every client goes through
 //! here.
 
+use std::time::Duration;
+
 /// Install `ring` as the process-wide rustls crypto provider, once.
 /// Idempotent: a provider that is already installed (ours or the updater's) wins.
 pub fn ensure_rustls_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // Deprecated for lacking post-quantum key exchange. The other provider, aws-lc, is a
+        // second C library beside the ring the updater already brings (see Cargo.toml).
+        #[allow(deprecated)]
+        let ring = rustls::crypto::ring::default_provider();
+        let _ = ring.install_default();
     }
 }
 
@@ -20,6 +26,18 @@ pub fn ensure_rustls_provider() {
 pub fn client() -> reqwest::Client {
     ensure_rustls_provider();
     reqwest::Client::new()
+}
+
+/// How long to wait for a server to answer a connection.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A client for large downloads: no limit on the total time, but on how long it may be quiet.
+pub fn download_client(idle: Duration) -> reqwest::Result<reqwest::Client> {
+    ensure_rustls_provider();
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(idle)
+        .build()
 }
 
 #[cfg(test)]

@@ -9,6 +9,30 @@ history lives in the git log and `docs/ARCHITECTURE.md`'s phase table.)
 
 ## [Unreleased]
 
+## [1.0.0-beta.1] — not released
+
+A new app around one job: captions that ask when they are unsure. See ADR-016 to ADR-020.
+
+### Added
+
+- Two local models hear every recording. Where they disagree, the app asks, one short question at a time, with the sound.
+- Norwegian (NB-Whisper and Pianissimo) and English (Whisper turbo and Parakeet).
+- Voices told apart on the machine, word lists that are remembered, and a queue that survives a restart.
+- Translation on the machine, line by line.
+- The preview is made by the same engine as the finished video.
+
+### Changed
+
+- macOS 13.3 or newer is required.
+- The interface is Norwegian and English only.
+- Older projects open as a copy with their captions and word list.
+
+### Removed
+
+- The video editor: timeline, clips, effects, reels and media library.
+- Cloud transcription, cloud AI and stored API keys.
+- Confidence tiers.
+
 ## [0.9.0] — 2026-09-19
 
 Carries the unreleased work of 2026-08-29…31 (R3) plus the framework round of
@@ -224,7 +248,10 @@ Last published release before 0.7.0 (marked Latest).
 - CI: mac notarization temporarily disabled (stale app password) so the build
   could ship.
 
-[Unreleased]: https://github.com/richardfossland/sundayedit/compare/v0.7.0...HEAD
-[0.7.0]: https://github.com/richardfossland/sundayedit/compare/v0.6.0...v0.7.0
-[0.6.0]: https://github.com/richardfossland/sundayedit/compare/v0.5.1...v0.6.0
-[0.5.1]: https://github.com/richardfossland/sundayedit/compare/v0.5.0...v0.5.1
+[Unreleased]: https://github.com/SundaySuite-app/sundayedit/compare/v0.9.0...HEAD
+[1.0.0-beta.1]: https://github.com/SundaySuite-app/sundayedit/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/SundaySuite-app/sundayedit/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/SundaySuite-app/sundayedit/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/SundaySuite-app/sundayedit/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/SundaySuite-app/sundayedit/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/SundaySuite-app/sundayedit/compare/v0.5.0...v0.5.1

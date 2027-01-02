@@ -1,37 +1,37 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { allKeys, setLang, t, translate } from "./i18n";
 
-import { translate, missingKeys, LANGS, LANG_NAMES } from "./i18n";
+const holes = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
 
-describe("translate", () => {
-  it("returns the locale string when present", () => {
-    expect(translate("no", "navExport")).toBe("Eksport");
-    expect(translate("en", "navExport")).toBe("Export");
+describe("texts", () => {
+  afterEach(() => setLang("no"));
+
+  it("have the same places to fill in, in both languages", () => {
+    for (const key of allKeys)
+      for (const n of [1, 2]) {
+        // `n` picks singular or plural, and singular often writes the number as a word.
+        const [no, en] = (["no", "en"] as const).map((l) =>
+          holes(translate(l, key, {}).replace("{n}", n === 1 ? "" : "{n}"))
+            .filter((h) => h !== "n")
+            .sort(),
+        );
+        expect(no, key).toEqual(en);
+      }
   });
 
-  it("falls back to English for a key a locale is missing", () => {
-    // No real key is missing now, so exercise the fallback path with a key
-    // that exists in no catalog — translate() must return English (here: the
-    // raw key, since en lacks it too) rather than throwing.
-    const bogus = "totallyUnknownKey" as never;
-    expect(translate("sv", bogus)).toBe(translate("en", bogus));
+  it("choose between one and many", () => {
+    expect(t("nQuestions", { n: 1 })).toBe("1 spørsmål");
+    expect(t("scopePlaces", { n: 1 })).toBe("Brukt én gang.");
+    expect(t("scopePlaces", { n: 7 })).toContain("7 ganger");
   });
 
-  it("every locale carries the full catalog (no missing keys)", () => {
-    for (const lang of LANGS) {
-      expect(missingKeys(lang)).toEqual([]);
-    }
+  it("follow the chosen language", () => {
+    setLang("en");
+    expect(t("recordings")).toBe("Recordings");
+    expect(document.documentElement.lang).toBe("en");
   });
 
-  it("interpolates {name}-style tokens", () => {
-    expect(translate("en", "updateAvailable", { version: "4.2.0" })).toBe(
-      "Version 4.2.0 is available.",
-    );
-    expect(translate("no", "cleanupMatches", { n: 3 })).toBe("3 treff");
-  });
-
-  it("has an autonym for every supported language", () => {
-    for (const lang of LANGS) {
-      expect(LANG_NAMES[lang]).toBeTruthy();
-    }
+  it("leave a name with a dollar sign as it is", () => {
+    expect(t("removeX", { x: "$& {n}" })).toBe("Fjern $& {n}");
   });
 });

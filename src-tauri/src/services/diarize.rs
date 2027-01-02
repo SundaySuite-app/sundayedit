@@ -1,22 +1,5 @@
-//! Speaker diarization — Phase 4.2.
-//!
-//! "Who said what." Diarization is genuinely harder than transcription, so
-//! the product treats it as best-effort: we surface the result and tell the
-//! user to verify before export.
-//!
-//! As with Whisper and the LLM features, the heavy/native part is gated and
-//! everything that matters for correctness is pure and tested offline:
-//!   - `parse_diarization_json` — normalize the sidecar's turns.
-//!   - `assign_speakers` — overlap-match turns to captions, build the speaker
-//!     roster with auto names + colours.
-//!   - `merge_speakers` / `rename_speaker` / `set_speaker_color` — the
-//!     roster-editing the UI needs (split is just re-running detection or
-//!     manual re-assign).
-//!
-//! The diarization *engine* itself needs audio + a model (pyannote has no
-//! mature pure-Rust port yet), so `run_diarization` shells out to a
-//! `sundayedit-diarize` sidecar behind the optional `diarize` feature. The
-//! default build stubs it with an actionable error.
+//! Who says what: matching voices to captions, and naming, merging and colouring speakers.
+//! `services::voices` finds the voices. Everything here is pure.
 
 use serde::{Deserialize, Serialize};
 
@@ -34,52 +17,8 @@ pub struct SpeakerTurn {
 
 /// Distinct, accessible colours assigned to detected speakers in order.
 const SPEAKER_COLORS: &[&str] = &[
-    "#4FD1C5", "#F6AD55", "#9F7AEA", "#68D391", "#FC8181", "#63B3ED", "#F687B3", "#B5C44D",
+    "#CDB4FF", "#7FDDE8", "#FF9FCB", "#FFC48A", "#B7E08A", "#9FC3FF", "#E8D38A", "#D8B8A6",
 ];
-
-fn sec_to_ms(sec: f64) -> i64 {
-    (sec * 1000.0).round() as i64
-}
-
-/// Parse the sidecar's JSON: an array of `{ "start": <sec>, "end": <sec>,
-/// "speaker": <label> }`. Pure + tolerant of stray prose/fences.
-pub fn parse_diarization_json(json: &str) -> AppResult<Vec<SpeakerTurn>> {
-    let slice = {
-        let start = json.find('[');
-        let end = json.rfind(']');
-        match (start, end) {
-            (Some(s), Some(e)) if e > s => &json[s..=e],
-            _ => {
-                return Err(AppError::Validation(
-                    "diarization output had no JSON array".into(),
-                ));
-            }
-        }
-    };
-    let raw: serde_json::Value = serde_json::from_str(slice)
-        .map_err(|e| AppError::Validation(format!("diarization output was not valid JSON: {e}")))?;
-    let arr = raw
-        .as_array()
-        .ok_or_else(|| AppError::Validation("diarization output not an array".into()))?;
-
-    let mut turns = Vec::new();
-    for t in arr {
-        let start = t.get("start").and_then(|v| v.as_f64());
-        let end = t.get("end").and_then(|v| v.as_f64());
-        let speaker = t.get("speaker").and_then(|v| v.as_str());
-        if let (Some(start), Some(end), Some(speaker)) = (start, end, speaker)
-            && end > start
-            && !speaker.trim().is_empty()
-        {
-            turns.push(SpeakerTurn {
-                start_ms: sec_to_ms(start),
-                end_ms: sec_to_ms(end),
-                speaker: speaker.trim().to_string(),
-            });
-        }
-    }
-    Ok(turns)
-}
 
 /// Temporal overlap of two `[start, end]` ranges in ms (0 if disjoint).
 fn overlap_ms(a_start: i64, a_end: i64, b_start: i64, b_end: i64) -> i64 {
@@ -133,6 +72,33 @@ pub fn assign_speakers(project: &Project, turns: &[SpeakerTurn], now_ms: i64) ->
     next.speakers = speakers;
     next.updated_at = now_ms;
     next
+}
+
+/// The id of the speaker called `name`, added to the roster if nobody has that name yet.
+pub fn speaker_named(project: &mut Project, name: &str) -> String {
+    if let Some(s) = project
+        .speakers
+        .iter()
+        .find(|s| s.display_name.eq_ignore_ascii_case(name))
+    {
+        return s.id.clone();
+    }
+    let used: Vec<&str> = project
+        .speakers
+        .iter()
+        .filter_map(|s| s.color_hex.as_deref())
+        .collect();
+    let color = SPEAKER_COLORS
+        .iter()
+        .find(|c| !used.contains(*c))
+        .unwrap_or(&SPEAKER_COLORS[project.speakers.len() % SPEAKER_COLORS.len()]);
+    let id = uuid::Uuid::now_v7().to_string();
+    project.speakers.push(Speaker {
+        id: id.clone(),
+        display_name: name.to_string(),
+        color_hex: Some(color.to_string()),
+    });
+    id
 }
 
 /// Merge `remove_id` into `keep_id`: re-attribute that speaker's captions,
@@ -217,37 +183,6 @@ pub fn set_speaker_color(
     Ok(next)
 }
 
-// ── The engine (feature = "diarize") ──────────────────────────────────────────
-//
-// Shells out to a `sundayedit-diarize <audio.wav>` sidecar that prints the
-// turn JSON parsed above. We keep the heavy model out of the Rust binary.
-#[cfg(feature = "diarize")]
-pub fn run_diarization(audio_path: &std::path::Path) -> AppResult<Vec<SpeakerTurn>> {
-    use std::process::Command;
-    let output = Command::new("sundayedit-diarize")
-        .arg(audio_path)
-        .output()
-        .map_err(|e| {
-            AppError::Internal(format!("could not launch sundayedit-diarize sidecar: {e}"))
-        })?;
-    if !output.status.success() {
-        return Err(AppError::Internal(format!(
-            "diarization sidecar failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        )));
-    }
-    parse_diarization_json(&String::from_utf8_lossy(&output.stdout))
-}
-
-#[cfg(not(feature = "diarize"))]
-pub fn run_diarization(_audio_path: &std::path::Path) -> AppResult<Vec<SpeakerTurn>> {
-    Err(AppError::Internal(
-        "This build of SundayEdit does not include speaker diarization. Rebuild with \
-         `--features diarize` and install the sundayedit-diarize sidecar."
-            .to_string(),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,7 +199,6 @@ mod tests {
             notes: None,
             ai_generated: true,
             last_edited_at: 0,
-            track_id: None,
         }
     }
 
@@ -280,20 +214,16 @@ mod tests {
             video_fps: 0.0,
             audio_wav_path: None,
             language: "no".into(),
-            default_style: Style::broadcast_news(),
+            default_style: Style::default(),
             context_description: None,
             captions,
             speakers,
-            glossary: vec![],
-            clips: vec![],
-            talk_summary: None,
             export_config: crate::model::ExportConfig::default(),
-            project_meta: crate::model::ProjectMeta::default(),
             created_at: 0,
             updated_at: 0,
-            media: vec![],
-            tracks: vec![],
-            timeline_items: vec![],
+            questions: vec![],
+            translations: vec![],
+            word_list_id: None,
         }
     }
 
@@ -306,28 +236,6 @@ mod tests {
     }
 
     // ── parse ────────────────────────────────────────────────────────────────
-    #[test]
-    fn parses_turns_seconds_to_ms() {
-        let json = r#"[{"start":0.0,"end":1.5,"speaker":"SPEAKER_00"},{"start":1.5,"end":3.0,"speaker":"SPEAKER_01"}]"#;
-        let turns = parse_diarization_json(json).unwrap();
-        assert_eq!(turns.len(), 2);
-        assert_eq!(turns[0].end_ms, 1500);
-        assert_eq!(turns[1].speaker, "SPEAKER_01");
-    }
-
-    #[test]
-    fn parse_tolerates_fences_and_drops_degenerate_turns() {
-        let json = "```json\n[{\"start\":0,\"end\":0,\"speaker\":\"A\"},{\"start\":0.0,\"end\":2.0,\"speaker\":\"B\"}]\n```";
-        let turns = parse_diarization_json(json).unwrap();
-        assert_eq!(turns.len(), 1, "zero-length turn dropped");
-        assert_eq!(turns[0].speaker, "B");
-    }
-
-    #[test]
-    fn parse_rejects_non_array() {
-        assert!(parse_diarization_json("{}").is_err());
-    }
-
     // ── assign ───────────────────────────────────────────────────────────────
     #[test]
     fn assigns_by_max_overlap_and_builds_roster() {

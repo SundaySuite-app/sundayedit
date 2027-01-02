@@ -1,90 +1,46 @@
 # SundayEdit
 
-AI-assisted captioning grown into a pragmatic multi-track video editor. Desktop-native (Tauri 2), local-first, macOS (universal Intel + Apple Silicon) and Windows. Standalone product — own brand. Optional (never required) integration with [SundayRec](https://github.com/SundaySuite-app/sundayrec).
+Captions that ask when they are unsure. SundayEdit listens to your recording on your own machine, writes the captions, and then asks you short questions about the words it does not trust. Mac and Windows, Norwegian and English.
 
-> **Status:** v0.7.0 — multi-track NLE on top of the captioning flagship, plus a hardening round (22 adversarially confirmed bugs fixed, each with a regression test). ~635 Rust unit/integration tests, 318 vitest, 49 Playwright e2e, 18 real-ffmpeg integration tests. See `CHANGELOG.md`.
+> **Status:** 1.0.0-beta. A new app, rebuilt around one job. The video editor in 0.9 and earlier is gone; the tag `v0.9.0` still has it.
 
-## Two genuine innovations
+## How it works
 
-### #1 — Confidence highlighting
+1. **Add** one or more recordings. Say which language is spoken, and what it is about if you like.
+2. **It listens twice.** Two different models hear the recording, one after the other. Where they disagree, one of them is wrong.
+3. **It asks.** One short question at a time, with the sound: _Which word is this?_ _Who is speaking?_ Press 1–4, write it yourself, or skip. An answer goes for every place with the same doubt.
+4. **Correct, style, translate, export.** SRT, VTT, ASS, Word, plain text, or a video with the captions in the picture.
 
-Every word gets a confidence score from the ASR model. SundayEdit shows them as colour-coded highlights (4 tiers, with accessibility underlines). The words the AI is sure about, you don't touch. You fix only the ones that light up amber or red. **Human review at 10× speed.** The tier boundaries are fitted by a calibration harness, not guessed — see `docs/CALIBRATION.md`.
+## Promises
 
-### #2 — Context priming + glossary
+- **Nothing is uploaded.** The network is used to fetch models and updates, and for nothing else.
+- **The AI never changes a word on its own.** It can only ask. The one exception is a word you have confirmed in your own word list.
+- **What you skipped stays visible.** A doubt nobody answered is still yellow in the text.
+- **What you see is what you get.** The preview is made by the same engine as the finished video.
 
-Tell SundayEdit what the video is about before transcribing. Whisper biases recognition toward your names, jargon, and foreign words. "Han snakker om kerigma" becomes "Han snakker om kerygma" with no manual correction. Glossary terms can be suggested by AI from the transcript or extracted from reference documents.
+How well does it find its own mistakes? See [docs/CALIBRATION.md](docs/CALIBRATION.md), including what has not been measured yet.
 
-## What works today
+## What it needs
 
-**Captioning (the flagship):**
-
-- Local Whisper (feature-gated `whisper-rs`, in-app model download) + cloud providers (OpenAI / AssemblyAI / Deepgram — BYOK, keys in the OS keychain, explicit upload consent, off by default)
-- Caption editor: confidence highlighting, inline word edit, alternate-picker, lock, focus mode, Tab review, undo/redo
-- Context priming + glossary with auto-correction, AI term suggestion, reference-document extraction
-- AI polish, diarization (sidecar-gated), translation, filler/silence removal with ripple, find & replace
-- Export: SRT, VTT, ASS, TXT, JSON, DOCX + **burn-in to MP4** via ffmpeg/libass, platform presets, pre-render validation
-- Visual style editor: presets, live WYSIWYG preview (mirrors the ASS burn-in), 9-grid anchoring, safe-area guide
-
-**Multi-track NLE (v0.7.0):**
-
-- Four track kinds — Video / Audio / Caption / Overlay. Captions are a first-class track; the confidence pipeline is untouched (ADR-007).
-- Media bin with import, thumbnails, drag-to-place; timeline with trim/move/split-at-playhead/ripple-delete, snap, transitions (real ffmpeg `xfade` vocabulary), transforms, speed
-- Export composites the whole timeline via a pure-function-built ffmpeg `filter_complex` (progress events + cancel); track enabled/muted/solo honored
-- Pragmatic preview: HTML5 `<video>` + canvas overlay, with a low-res preview-proxy render fallback (ADR-009)
-- Sermon highlight-reel studio: batch clips per platform
-
-**Everywhere:** 7 locales (en, no, sv, da, de, fr, pl — full catalogs), onboarding, deep-link integration (`sundayedit://import` + captions hand-back), signed/notarized release pipeline with auto-update.
-
-## Competitive positioning
-
-|                         | Premiere Pro | Descript    | CapCut       | **SundayEdit**          |
-| ----------------------- | ------------ | ----------- | ------------ | ----------------------- |
-| Price                   | $23/mo       | $24/mo      | Free-ish     | **~$9/mo Pro**          |
-| Focus                   | Everything   | Doc + video | TikTok-first | **Captions-first NLE**  |
-| Confidence highlighting | No           | No          | No           | **Yes (calibrated)**    |
-| Context priming         | No           | No          | No           | **Yes**                 |
-| Works offline           | Partial      | No          | No           | **Yes (local Whisper)** |
-| Video never uploaded    | —            | Uploads     | Uploads      | **Local by default**    |
-
-## Stack
-
-- **Tauri 2** (Rust) + React 19 + TypeScript + Tailwind v4 — same toolchain as SundayStage
-- **whisper-rs** for local speech recognition (feature-gated)
-- **ffmpeg** sidecar for probe, audio extraction, thumbnails, burn-in, and the multi-track compose export
-- **SQLite** project files (in-code schema, `SCHEMA_VERSION 4`) — see `docs/ARCHITECTURE.md`
-- **ts-rs** auto-generates the TypeScript bindings from the Rust models (76 binding files, wire-format-correct: `number` not `bigint` for i64 ms)
-- **Zustand** `useProjectStore` with snapshot undo/redo holds editor state; TanStack Query only for a few read-only queries
-
-## Quickstart
-
-```bash
-npm install
-npm run tauri dev          # builds Rust + opens the app
-```
+- macOS 13.3 or newer, or Windows 10 or newer
+- 2–8 GB of disk for the models, fetched the first time the app runs
+- 16 GB of memory for translation
+- On Intel Macs the app listens once instead of twice, does not tell voices apart, and does not translate: the libraries it needs are not made for them
 
 ## Development
 
-```bash
-npm run check              # lint + typecheck + vitest + clippy + cargo test
-npm run test               # vitest (318)
-npm run test:rust          # cargo test (~635)
-npm run test:e2e           # Playwright (49)
+Node 24, Rust 1.98 and cmake.
 
-cd src-tauri
-cargo test --lib export_bindings   # regenerate TS bindings
+```bash
+npm ci
+npm run sidecars                             # ffmpeg, ffprobe and llama-server, by checksum
+npm run tauri dev -- --features whisper      # without the feature the app cannot listen
+npm run check                                # lint, types, unit tests, clippy, cargo test
+npm run test:e2e                             # the whole interface, against a stand-in engine
 ```
 
-The 18 real-ffmpeg integration tests (compose against actual media) are `#[ignore]`d by default; run them with ffmpeg on PATH via `cargo test -- --ignored` (some need `SUNDAYEDIT_TEST_VIDEO`).
+Where things are: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Why they are so: [docs/DECISIONS.md](docs/DECISIONS.md). What to try by hand before a release: [docs/SMOKE-TEST.md](docs/SMOKE-TEST.md). How to release: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 
-## Documentation
+## Licence
 
-- `docs/ARCHITECTURE.md` — data model, NLE timeline model, flow, phase status
-- `docs/DECISIONS.md` — ADRs (Tauri, pure-function ops, calibration, NLE evolution, preview strategy)
-- `docs/CALIBRATION.md` — how the confidence tiers were fitted
-- `docs/DISTRIBUTION.md` — release pipeline (signed/notarized, universal macOS + Windows)
-- `docs/SMOKE-TEST.md` + `docs/NEEDS-RICHARD.md` — native-only manual verification rows
-- `docs/integration.md` — deep-link contract with SundayRec
-
-## License
-
-TBD — likely a source-available commercial license, given the standalone commercial intent.
+MIT, see [LICENSE](LICENSE). Bundled programs, fonts and models have their own: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

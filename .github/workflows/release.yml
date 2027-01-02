@@ -52,17 +52,14 @@ jobs:
           # sidecars for each cargo slice plus the -universal one for the
           # bundler).
           #
-          # `whisper` compiles whisper.cpp (cmake + C++) for real on-device
-          # transcription; `llm` enables the Claude-API AI features. Without
-          # them the released app stubs both. Cloud OpenAI isn't feature-gated,
-          # so it works regardless. `diarize` stays off — its sidecar binary
-          # isn't bundled yet.
+          # `whisper` is what makes the app able to listen. Without it the released
+          # app would start and then do nothing.
           - platform: macos-latest
-            args: "--target universal-apple-darwin --features whisper,llm"
+            args: "--target universal-apple-darwin --features whisper"
             rust-targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             sidecar-args: "--universal"
           - platform: windows-latest
-            args: "--features whisper,llm"
+            args: "--features whisper"
             rust-targets: ""
             sidecar-args: ""
 
@@ -92,6 +89,37 @@ jobs:
 
       - name: Fetch bundled ffmpeg/ffprobe sidecars
         run: node scripts/fetch-ffmpeg.mjs ${{ matrix.sidecar-args }}
+
+      # Each file in the llama.cpp folder must carry our signature before the app
+      # is put together: the bundler signs the app and its sidecars, but not
+      # programs among the resources, and notarization rejects them unsigned.
+      # tauri-action brings the certificate into a keychain of its own, but only
+      # later, so this step needs its own.
+      - name: Fetch and sign llama-server (macOS)
+        if: matrix.platform == 'macos-latest'
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          chain="$RUNNER_TEMP/llama.keychain-db"
+          pass="$(uuidgen)"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$pass" "$chain"
+          security unlock-keychain -p "$pass" "$chain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$chain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$chain" > /dev/null
+          security list-keychains -d user -s "$chain" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          node scripts/fetch-llama.mjs
+          codesign --verify --strict src-tauri/llama/aarch64/*.dylib src-tauri/llama/aarch64/llama-server
+          security list-keychains -d user -s login.keychain-db
+          security delete-keychain "$chain"
+
+      - name: Fetch llama-server (Windows)
+        if: matrix.platform == 'windows-latest'
+        run: node scripts/fetch-llama.mjs
 
       # Only a tag push notarizes. Exporting through $GITHUB_ENV (rather than
       # a conditional expression in the build step's `env:`) is what makes the
@@ -147,7 +175,7 @@ jobs:
           # share one baseline — builds on the runner AND runs on all Apple
           # Silicon (incl. M1/M1 Pro). The same include also pins the x86_64
           # slice's instruction baseline (SSE4.2+AVX+F16C, no AVX2) so the
-          # universal build runs on every Intel Mac macOS 10.15 supports.
+          # universal build runs on every Intel Mac.
           # whisper-rs-sys forwards CMAKE_* env vars as cmake defines; a
           # FORCE cache entry survives ggml's option() (the WHISPER_NATIVE
           # alias did not — option() reset it).
@@ -179,6 +207,8 @@ jobs:
           # notatet herfra.
           releaseBody: ${{ steps.notat.outputs.notes }}
           releaseDraft: true
-          prerelease: false
+          # v1.0.0-beta.1 and the like. Installed apps ask for the *latest*
+          # release, and GitHub never counts a prerelease as that.
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
           includeUpdaterJson: true
           args: ${{ matrix.args }}
